@@ -279,3 +279,29 @@ private struct CalculatedDocumentProvider: DocumentGenerationProvider {
   let invalid = CalculationRegistry.Capability(id: "https://example.com", inputs: [:], outputs: [:]) { _ in [:] }
   #expect(throws: UIError.self) { try CalculationRegistry([invalid]) }
 }
+
+// Given host layout guidance, when a capability is registered, then it is bounded, reaches the
+// signature unchanged, and survives a signature round trip. Older signatures decode without it.
+@Test @MainActor func hostLayoutGuidanceIsBoundedAndReachesTheSignature() throws {
+  let guidance = "Plan one table on the source collection and one chart on the result."
+  let registry = try CalculationRegistry([
+    .init(id: "plan", inputs: [:], outputs: ["total": .number], layoutGuidance: guidance) { _ in ["total": .number(1)] }
+  ])
+  #expect(registry.signatures.first?.layoutGuidance == guidance)
+  for invalid in ["", "   \n", String(repeating: "a", count: 2001)] {
+    #expect(throws: UIError.self) {
+      try CalculationRegistry([
+        .init(id: "plan", inputs: [:], outputs: ["total": .number], layoutGuidance: invalid) { _ in ["total": .number(1)] }
+      ])
+    }
+    #expect(throws: UIError.self) {
+      try DocumentGenerationRequest(messages: [.init(role: .user, content: "Plan.")],
+        calculationSignatures: [.init(id: "plan", inputs: [:], outputs: ["total": .number], layoutGuidance: invalid)])
+    }
+  }
+  let encoded = try JSONEncoder().encode(registry.signatures)
+  #expect(try JSONDecoder().decode([CalculationRegistry.Signature].self, from: encoded).first?.layoutGuidance == guidance)
+  let legacy = try JSONDecoder().decode(CalculationRegistry.Signature.self,
+    from: Data(#"{"id":"plan","inputs":{},"outputs":{"total":"number"}}"#.utf8))
+  #expect(legacy.layoutGuidance == nil)
+}

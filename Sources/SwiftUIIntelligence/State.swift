@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-public struct TimelineEvent: Codable, Sendable {
+public struct TimelineEvent: Codable, Sendable, Equatable {
   public let cardColor: CardColor?
   public let timeBinding: String?
   public let detailBinding: String?
@@ -63,7 +63,7 @@ public enum StateValue: Codable, Equatable, Sendable {
   }
 }
 
-public struct StateField: Codable, Sendable {
+public struct StateField: Codable, Sendable, Equatable {
   public enum Kind: String, Codable, Sendable, CaseIterable { case text, number, boolean, choice, date }
   public let id: String
   public let kind: Kind
@@ -130,6 +130,12 @@ extension UIDocument {
   private var calculationPlan: CalculationPlan?
   private var presentationDocument: UIDocument?
   private var recordSchemas: [String: RecordSchema] = [:]
+  private struct ReferenceDisplay {
+    let collection: String
+    let field: String
+  }
+  /// Host-declared display fields for reference cells: source collection ID, then field name.
+  private var referenceDisplays: [String: [String: ReferenceDisplay]] = [:]
   private struct RecordEdit: Hashable { let collection: String; let row: String; let field: String }
   private var recordEdits = Set<RecordEdit>()
   public init() {}
@@ -160,6 +166,7 @@ extension UIDocument {
     records = recordCandidate.values
     recordSchemas = Dictionary(uniqueKeysWithValues: document.records.map { ($0.id, $0.schema) })
     recordEdits = recordCandidate.edits
+    referenceDisplays = [:]
     calculationPlan = nil
     presentationDocument = document
     edited = retainedEdits
@@ -189,6 +196,7 @@ extension UIDocument {
     let evaluated = try plan.evaluate(candidate, fields: candidateFields, inputRecords: recordCandidate.values)
     try document.validatePresentation(values: evaluated.values, records: evaluated.records)
     recordSchemas = schemas
+    referenceDisplays = Self.referenceDisplays(bindings: bindings, registry: calculations)
     recordEdits = recordCandidate.edits
     fields = candidateFields
     values = evaluated.values
@@ -197,6 +205,28 @@ extension UIDocument {
     calculationPlan = plan
     presentationDocument = document
     errorMessage = nil
+  }
+
+  private static func referenceDisplays(bindings: [CalculationBinding], registry: CalculationRegistry) -> [String: [String: ReferenceDisplay]] {
+    var displays: [String: [String: ReferenceDisplay]] = [:]
+    for binding in bindings {
+      guard let signature = registry.signatures.first(where: { $0.id == binding.capability }) else { continue }
+      for reference in signature.recordReferences {
+        guard let display = reference.displayField, let source = binding.recordInputs[reference.input],
+          let target = binding.recordInputs[reference.targetInput] else { continue }
+        displays[source, default: [:]][reference.field] = ReferenceDisplay(collection: target, field: display)
+      }
+    }
+    return displays
+  }
+
+  /// The host-declared display text for a reference cell, or nil when the cell is not a declared
+  /// reference to an existing row. Display only: the stored value stays the row ID.
+  public func referenceDisplay(collection: String, field: String, value: StateValue) -> String? {
+    guard let display = referenceDisplays[collection]?[field], case .text(let id) = value,
+      let row = records[display.collection]?.first(where: { $0.id == id }),
+      case .text(let name) = row.values[display.field] else { return nil }
+    return name
   }
 
   public func set(_ id: String, to value: StateValue) throws {

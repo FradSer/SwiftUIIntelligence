@@ -63,10 +63,34 @@ public struct OpenAICompatibleDocumentProvider: DocumentGenerationProvider {
 
   /// The model needs the schema as text: this endpoint cannot express a guided-generation schema.
   static func body(for request: DocumentGenerationRequest, model: String) throws -> Data {
+    try payload(messages: messages(for: request), model: model)
+  }
+
+  /// A rejected output stays in the repair call only while it is this small. A larger one is
+  /// left out so the correction cannot overflow a small endpoint context.
+  static let repairOutputByteLimit = 32_768
+
+  /// The same request, continued with the rejected output and the validation message.
+  static func body(for repair: DocumentRepairRequest, model: String) throws -> Data {
+    var messages = messages(for: repair.request)
+    let includesOutput = repair.rejectedOutput.count <= repairOutputByteLimit
+    if includesOutput {
+      messages.append(["role": "assistant", "content": String(decoding: repair.rejectedOutput, as: UTF8.self)])
+    }
+    let omission = includesOutput ? "" : " Your previous reply was too large to include; write the complete document again from the original request."
+    messages.append(["role": "user", "content": repair.message + omission])
+    return try payload(messages: messages, model: model)
+  }
+
+  static func messages(for request: DocumentGenerationRequest) -> [[String: String]] {
     let system = request.instructions + "\n\nJSON Schema:\n" + String(decoding: request.schemaJSON, as: UTF8.self)
     var messages: [[String: String]] = [["role": "system", "content": system]]
     messages += request.messages.map { ["role": $0.role.rawValue, "content": $0.content] }
-    return try JSONSerialization.data(withJSONObject: [
+    return messages
+  }
+
+  static func payload(messages: [[String: String]], model: String) throws -> Data {
+    try JSONSerialization.data(withJSONObject: [
       "model": model,
       "messages": messages,
       "stream": false,
@@ -86,11 +110,15 @@ public struct OpenAICompatibleDocumentProvider: DocumentGenerationProvider {
   }
 
   public func generate(_ request: DocumentGenerationRequest) async throws -> Data {
+    try await perform(try Self.body(for: request, model: model))
+  }
+
+  private func perform(_ body: Data) async throws -> Data {
     var call = URLRequest(url: endpoint, timeoutInterval: 90)
     call.httpMethod = "POST"
     call.setValue("application/json", forHTTPHeaderField: "Content-Type")
     call.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
-    call.httpBody = try Self.body(for: request, model: model)
+    call.httpBody = body
     let (bytes, response) = try await session.bytes(for: call)
     guard let http = response as? HTTPURLResponse else {
       throw UIError("Model endpoint did not return an HTTP response.")
@@ -107,5 +135,11 @@ public struct OpenAICompatibleDocumentProvider: DocumentGenerationProvider {
       data.append(byte)
     }
     return try Self.assistantContent(from: data)
+  }
+}
+
+extension OpenAICompatibleDocumentProvider: DocumentRepairProvider {
+  public func repair(_ repair: DocumentRepairRequest) async throws -> Data {
+    try await perform(try Self.body(for: repair, model: model))
   }
 }

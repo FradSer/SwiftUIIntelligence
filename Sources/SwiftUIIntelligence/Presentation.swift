@@ -49,7 +49,7 @@ public enum SymbolCatalog {
   public static func isKnown(_ key: String) -> Bool { symbols[key] != nil }
 }
 
-public struct IconItem: Codable, Sendable {
+public struct IconItem: Codable, Sendable, Equatable {
   public let text: String
   public let icon: String
   public init(from decoder: any Decoder) throws {
@@ -61,7 +61,7 @@ public struct IconItem: Codable, Sendable {
   private enum CodingKeys: String, CodingKey { case text, icon }
 }
 
-public struct ChartPoint: Codable, Sendable {
+public struct ChartPoint: Codable, Sendable, Equatable {
   public let binding: String?
   public let label: String
   public let value: Double

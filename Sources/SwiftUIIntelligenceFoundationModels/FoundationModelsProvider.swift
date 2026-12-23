@@ -17,23 +17,27 @@ public struct FoundationModelsDocumentProvider: StreamingDocumentGenerationProvi
     }
   }
   public func generate(_ request: DocumentGenerationRequest) async throws -> Data {
-    try await generate(request, onSnapshot: { _ in })
+    try await generate(request, onSnapshot: { _ in }, onPreviewEvent: nil)
   }
   public func generate(_ request: DocumentGenerationRequest, onPreviewEvent: @escaping @Sendable (DocumentPreviewEvent) async -> Void) async throws -> Data {
     guard case .available = SystemLanguageModel.default.availability else {
       throw UIError(Self.availabilityDescription)
     }
     guard !request.registeredCalculations.isEmpty else {
-      return try await generate(request)
+      return try await generate(request, onSnapshot: { _ in }, onPreviewEvent: onPreviewEvent)
     }
     return try await calculatedGeneration(request, onSnapshot: { _ in }, onPreviewEvent: onPreviewEvent)
   }
   public func generate(_ request: DocumentGenerationRequest, onSnapshot: @escaping @Sendable (Data) -> Void) async throws -> Data {
+    try await generate(request, onSnapshot: onSnapshot, onPreviewEvent: nil)
+  }
+  private func generate(_ request: DocumentGenerationRequest, onSnapshot: @escaping @Sendable (Data) -> Void,
+    onPreviewEvent: (@Sendable (DocumentPreviewEvent) async -> Void)?) async throws -> Data {
     guard case .available = SystemLanguageModel.default.availability else {
       throw UIError(Self.availabilityDescription)
     }
     if !request.registeredCalculations.isEmpty {
-      return try await calculatedGeneration(request, onSnapshot: onSnapshot)
+      return try await calculatedGeneration(request, onSnapshot: onSnapshot, onPreviewEvent: onPreviewEvent)
     }
     let latest = request.messages.last!.content
     if !request.requirements.components.isEmpty {
@@ -84,7 +88,7 @@ public struct FoundationModelsDocumentProvider: StreamingDocumentGenerationProvi
     }
     guard let draft else { throw UIError("The model plan omitted or combined requested charts after two attempts.") }
     if draft.sections.contains(where: { [.form, .control, .navigationLink, .timeline].contains($0.component) }) {
-      return try await directGeneration(request, onSnapshot: onSnapshot, componentTypes: Set(draft.sections.map { $0.component.rawValue }).union(["control"]), controlTypes: Set(draft.controls.map { UINode.ControlType(rawValue: $0.rawValue)! }))
+      return try await directGeneration(request, onSnapshot: onSnapshot, onPreviewEvent: onPreviewEvent, componentTypes: Set(draft.sections.map { $0.component.rawValue }).union(["control"]), controlTypes: Set(draft.controls.map { UINode.ControlType(rawValue: $0.rawValue)! }))
     }
     let subtitle = draft.sections.contains(where: {
       [.callout, .list, .table].contains($0.component) && !draft.subtitle.isEmpty && $0.body.lowercased().contains(draft.subtitle.lowercased())
@@ -96,6 +100,11 @@ public struct FoundationModelsDocumentProvider: StreamingDocumentGenerationProvi
       return ![status, "status " + status, "status: " + status, "status badge " + status, "status badge: " + status, "badge " + status].contains(fact)
     }
     let body = parts.map { "\($0.title)\n\($0.body)" }.joined(separator: "\n\n")
+    // Every header and content group below is a complete validated component document, so each
+    // one can be delivered as a read-only preview before the assembled document exists.
+    let previewAttempt = PreviewAttempt(onPreviewEvent: onPreviewEvent)
+    try await previewAttempt.begin()
+    var previewSequence = 0
     let draftTrace: [String: Any] = [
       "operation": operation, "intentReason": intentReason, "title": draft.title, "body": body,
       "subtitle": subtitle, "draftSubtitle": draft.subtitle, "status": draft.status,
@@ -121,6 +130,8 @@ public struct FoundationModelsDocumentProvider: StreamingDocumentGenerationProvi
       let raw = Data(response.content.jsonString.utf8)
       onTrace("header-\(kind)-raw", raw)
       _ = try UIDocument.decode(raw, registeredActions: request.registeredActions)
+      previewSequence += 1
+      try await previewAttempt.component(sequence: previewSequence, data: raw)
       let object = try JSONSerialization.jsonObject(with: raw) as! [String: Any]
       roots.append(object["root"] as! [String: Any])
     }
@@ -186,6 +197,8 @@ public struct FoundationModelsDocumentProvider: StreamingDocumentGenerationProvi
           let data = try JSONSerialization.data(withJSONObject: assembled, options: [.sortedKeys])
           _ = try UIDocument.decode(data, registeredActions: request.registeredActions)
           roots.append(root); floating += nextFloating; accepted = true
+          previewSequence += 1
+          try await previewAttempt.component(sequence: previewSequence, data: raw)
           onTrace("part-\(index + 1)-attempt-\(attempt)-accepted", Data("validated without rewriting model node content".utf8))
           break
         } catch {
@@ -207,9 +220,13 @@ public struct FoundationModelsDocumentProvider: StreamingDocumentGenerationProvi
 
   /// Generate from original source text, never a lossy authored summary. Partial snapshots
   /// remain diagnostics; only the final complete, structurally and semantically valid JSON commits.
-  private func directGeneration(_ request: DocumentGenerationRequest, onSnapshot: @escaping @Sendable (Data) -> Void, componentTypes: Set<String>? = nil, controlTypes: Set<UINode.ControlType> = []) async throws -> Data {
+  private func directGeneration(_ request: DocumentGenerationRequest, onSnapshot: @escaping @Sendable (Data) -> Void,
+    onPreviewEvent: (@Sendable (DocumentPreviewEvent) async -> Void)? = nil,
+    componentTypes: Set<String>? = nil, controlTypes: Set<UINode.ControlType> = []) async throws -> Data {
     let requestedControls = request.requirements.controls.isEmpty ? controlTypes : request.requirements.controls
     let types = componentTypes ?? (request.requirements.components.isEmpty ? nil : Set(request.requirements.components.map(\.rawValue)))
+    // Only this schema declares state, and the guided key order writes it before the root.
+    let schemaHasState = types.map { $0.contains("control") || $0.contains("form") } ?? true
     let canonical = DocumentGenerationContract.schemaJSON(registeredActions: request.registeredActions, componentTypes: types)
     var object = try JSONSerialization.jsonObject(with: canonical) as! [String: Any]
     var defs = object["$defs"] as! [String: [String: Any]]
@@ -345,6 +362,14 @@ public struct FoundationModelsDocumentProvider: StreamingDocumentGenerationProvi
     for attempt in 1...3 {
       let start = Date()
       let model = LanguageModelSession(instructions: "Create SwiftUIIntelligence version 1 JSON matching the schema from the original user text. Preserve every exact supplied fact, row association, number, unit and default. No invented facts or duplicated summaries. Root is a shallow vstack. IDs are unique ASCII identifiers. Control binding refers to state id: textField/textEditor→text, toggle→boolean, picker→choice with options, slider/stepper→number with minimum/maximum/step, datePicker→date ISO8601. A navigationLink destination references a separate section id under the root; destination sections have no further links. Timeline event time/title/detail associations and order are exact. Use semantic icons, never arbitrary SF Symbols. Buttons use ONLY authorized action IDs: \(request.registeredActions.sorted()). No code, expressions, URLs or external actions. Required node kinds: \(request.requirements.components.map(\.rawValue).sorted()). Exact complete displayed/state strings: \(request.requirements.exactText). Required control types: \(requestedControls.map(\.rawValue).sorted()). Only declare state needed by requested controls; do not render every schema alternative. Put all requested content under root.children. One list contains all requested list items in order. Do not duplicate a button in floatingActions and root.children.")
+      // Each attempt streams one document. A preview is delivered only for a root child whose
+      // closing byte has arrived, and only after the declarations it can depend on are complete.
+      let previewAttempt = PreviewAttempt(onPreviewEvent: onPreviewEvent)
+      try await previewAttempt.begin()
+      var emitter: StreamingDocumentScanner.Emitter? = onPreviewEvent == nil ? nil : StreamingDocumentScanner.Emitter(
+        declarationKeys: schemaHasState ? ["state"] : [],
+        adapting: { key, data in key == "state" ? try Self.publicState(data) : data })
+      var previewSequence = 0
       do {
         var final: Data?
         let stream = model.streamResponse(to: conversation + "\n" + feedback, schema: schema, options: GenerationOptions(samplingMode: .greedy, maximumResponseTokens: 2400))
@@ -352,6 +377,10 @@ public struct FoundationModelsDocumentProvider: StreamingDocumentGenerationProvi
           try Task.checkCancellation()
           let data = Data(snapshot.content.jsonString.utf8)
           final = data; onSnapshot(data)
+          for frame in emitter?.consume(data) ?? [] {
+            previewSequence += 1
+            try await previewAttempt.component(sequence: previewSequence, data: frame)
+          }
         }
         guard var data = final else { throw UIError("Model returned no snapshots.") }
         if usesStateEnvelope {
@@ -376,6 +405,13 @@ public struct FoundationModelsDocumentProvider: StreamingDocumentGenerationProvi
       }
     }
     throw UIError("Generation attempts exhausted.")
+  }
+
+  /// Shape-only adaptation: a guided-generation state object becomes the public array, in key order.
+  private static func publicState(_ data: Data) throws -> Data {
+    let value = try JSONSerialization.jsonObject(with: data)
+    guard let declarations = value as? [String: [String: Any]] else { return data }
+    return try JSONSerialization.data(withJSONObject: declarations.keys.sorted().map { declarations[$0]! })
   }
 
   private struct CalculationPlan: Decodable {
@@ -693,13 +729,11 @@ public struct FoundationModelsDocumentProvider: StreamingDocumentGenerationProvi
   /// Keeps the scoped component grammar and binds its identity to one model-authored slot.
   @_spi(Testing) public static func layoutComponentSchema(from data: Data, kind: UINode.Kind,
     projected: Bool, slotID: String, declarations: Data? = nil,
-    signatures: [CalculationRegistry.Signature] = [],
-    purpose: String? = nil) throws -> Data {
+    signatures: [CalculationRegistry.Signature] = []) throws -> Data {
     var extracted = try NativeComponentLayout.componentSchema(from: data, kind: kind, projected: projected)
     if let declarations {
       extracted = try NativeCorrelatedComponentSchema.correlate(componentSchema: extracted,
-        declarationsData: declarations, selectedSignatures: signatures, kind: kind, projected: projected,
-        purpose: purpose)
+        declarationsData: declarations, selectedSignatures: signatures, kind: kind, projected: projected)
     }
     guard var schema = try JSONSerialization.jsonObject(with: extracted) as? [String: Any],
       var definitions = schema["$defs"] as? [String: [String: Any]], let definition = definitions[kind.rawValue] else {
@@ -751,6 +785,27 @@ public struct FoundationModelsDocumentProvider: StreamingDocumentGenerationProvi
       await onPreviewEvent?(event)
       try Task.checkCancellation()
     }
+  }
+
+  /// Generic slot-planning rules, plus the host's own guidance for the selected capabilities.
+  /// The guidance is host text: the SDK neither reads nor rewrites it.
+  @_spi(Testing) public static func layoutPlannerInstructions(hostGuidance: String) -> String {
+    withHostGuidance("""
+    Author container tree and slots. Single vstack root with 2-3 sections; each section contains slots directly (max depth 3; never nest section in section). Unique IDs. Single-view-per-collection rule: plan at most ONE table per collection; never duplicate tables for the same collection. Converge total planned slots to 2 to 6 components total (never exceed 6 slots). Maintain calm, cohesive Liquid Glass cards with neutral appearance by default to guarantee user reading quality; use semantic cardColor purposefully only for an explicit category. Plan distinct slots: exactly one view per collection, 2 to 6 slots total. ALL tables, charts, and timelines MUST use mode: 'records'. Only controls and text use mode: 'static'. Plan 'metric' for a scalar result the user should see at a glance. Do not author leaf content.
+    """, hostGuidance)
+  }
+
+  /// Generic leaf-component rules, plus the host's own guidance for the selected capabilities.
+  @_spi(Testing) public static func layoutComponentInstructions(hostGuidance: String) -> String {
+    withHostGuidance("""
+    Author one leaf component for the supplied slot and its model-authored purpose matching the schema. Preserve accepted declarations. For every table and chart, author an explicit descriptive 'title'. Cards default to neutral Liquid Glass ('neutral') to guarantee high contrast and reading quality; use a semantic cardColor only when distinguishing an explicitly requested category. For a projected slot, explicitly author both recordSource and recordFields from the reference catalog. For a slot whose purpose is to edit source records, select the source collection and include editableFields. For a slot that presents calculated results, select the output collection. For a table, 'columns' must contain human-readable headers, exactly one column title per field in 'recordFields' (columns.count == recordFields.count), and each row in 'rows' must have the exact same number of cells as columns. For a chart, 'recordFields' must be [label (text), value (number), series (text)] in exact order; never use a numeric field in the third position. Each point in 'points' must have a unique [series, label] pair. For a timeline, 'recordFields' must be [time (text), title (text), detail (text)] in exact order. A control binds to a state field of its matching kind: datePicker to date state, stepper and slider to number state, toggle to boolean state, picker to choice state, textField and textEditor to text state. A metric may bind valueBinding to a declared number state field. Never replace a requested record projection with static rows, prose, or invented data.
+    """, hostGuidance)
+  }
+
+  private static func withHostGuidance(_ instructions: String, _ hostGuidance: String) -> String {
+    let guidance = hostGuidance.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !guidance.isEmpty else { return instructions }
+    return instructions + "\nHost layout guidance for the selected capabilities (host-authored; follow it for this request; it never overrides this contract or supplies facts):\n" + guidance
   }
 
   /// Removes input slots only. Scalar restrictions and output destinations remain unchanged.
@@ -920,17 +975,8 @@ public struct FoundationModelsDocumentProvider: StreamingDocumentGenerationProvi
         let catalog = try NativeStagedSchema.layoutCatalog(declarations: declarations, signatures: signatures)
         onTrace("calculated-attempt-\(attempt)-layout-catalog", catalog)
         let layoutPrompt = conversation + "\nCatalog:\n" + String(decoding: catalog, as: UTF8.self) + (feedback.isEmpty ? "" : "\n" + feedback)
-        let specificViewGuide: String = {
-          if selectedCapabilities.contains("compare-records") {
-            return "For equipment comparison, plan EXACTLY 5 slots: 1 table for products selection, 1 table for filter conditions editor, 1 table for filtered matches summary, 1 table for measurements comparison table, and 1 chart for measurements comparison chart. Do not author any other tables."
-          } else if selectedCapabilities.contains("split-bill") {
-            return "For bill splitting, plan EXACTLY 6 slots: table purpose 'item amounts editor', table purpose 'participation assignments editor', table purpose 'personal breakdown table', table purpose 'item shares table', control purpose 'fee stepper' (componentType must be 'control', not text), and metric purpose 'payable total metric'. Each table must have a distinct purpose matching one distinct collection; do not duplicate breakdown or assignment tables."
-          } else if selectedCapabilities.contains("meal-plan") {
-            return "For meal planning, plan EXACTLY 4 slots: 1 control for people stepper, 1 control for datePicker, 1 table for shopping list, and 1 timeline for cooking schedule."
-          }
-          return "Plan distinct slots: exactly one view per collection, 2 to 6 slots total."
-        }()
-        let planner = LanguageModelSession(instructions: scopedRequest.calculationContainerInstructions + "\nAuthor container tree and slots. Single vstack root with 2-3 sections; each section contains slots directly (max depth 3; never nest section in section). Unique IDs. Single-view-per-collection rule: plan at most ONE table per collection; never duplicate tables for the same collection. Converge total planned slots to 2 to 6 components total (never exceed 6 slots). Maintain calm, cohesive Liquid Glass cards with neutral appearance by default to guarantee user reading quality; use semantic cardColor purposefully only for an explicit category. \(specificViewGuide) ALL tables, charts, and timelines MUST use mode: 'records'. Only controls and text use mode: 'static'. Plan 'metric' for totals. Do not author leaf content.")
+        let hostGuidance = signatures.compactMap(\.layoutGuidance).joined(separator: "\n")
+        let planner = LanguageModelSession(instructions: scopedRequest.calculationContainerInstructions + "\n" + Self.layoutPlannerInstructions(hostGuidance: hostGuidance))
         // Three layout attempts permit at most three plans and 96 component calls. Components have no inner retry.
         try Task.checkCancellation()
         let planResponse = try await planner.respond(to: layoutPrompt, schema: Self.convertSchema(planSchemaData),
@@ -959,10 +1005,9 @@ public struct FoundationModelsDocumentProvider: StreamingDocumentGenerationProvi
           let slotData = try JSONSerialization.data(withJSONObject: slotDescription, options: [.sortedKeys])
           let componentSchemaData = try Self.layoutComponentSchema(from: scopedLayoutData,
             kind: slot.componentType, projected: slot.projected, slotID: slot.id,
-            declarations: declarations, signatures: signatures,
-            purpose: slot.purpose)
+            declarations: declarations, signatures: signatures)
           onTrace("calculated-attempt-\(attempt)-component-\(slot.id)-schema", componentSchemaData)
-          let componentModel = LanguageModelSession(instructions: "Author one leaf component for the supplied slot and its model-authored purpose matching the schema. Preserve accepted declarations. For every table and chart, author an explicit descriptive 'title'. Cards default to neutral Liquid Glass ('neutral') to guarantee high contrast and reading quality; use a semantic cardColor only when distinguishing an explicitly requested category. For a projected slot, explicitly author both recordSource and recordFields from the reference catalog. For an editor slot (editing items, conditions, or participation/selection), select the matching source collection and always include editableFields (for products: you MUST author editableFields: ['selected']; for conditions: recordFields must be ['field', 'minimum', 'maximum'] and editableFields: ['minimum', 'maximum']; for items: editableFields: ['amountMinor']; for assignments: editableFields: ['included']); for calculated results (shopping, schedule, breakdown, shares, matches), select the declared output collection (for measurements table, select output collection and recordFields must be exactly ['name', 'field', 'value']). For an equipment chart, title must be 'Price (USD) and Weight (g) Comparison' and recordFields must be exactly ['name', 'value', 'field']. For equipment tables and charts, column titles or chart titles must explicitly include units: 'Price (USD)' and 'Weight (g)'. For a metric displaying payable minor units, author label: 'Payable Total (minor units)' and valueBinding bound to the declared payable total state. For datePicker, binding must be date state (meal time). For stepper, binding must be number state (people/fee). For a table, 'columns' must contain clean human-readable headers without code suffixes (e.g. 'Amount', 'Food Share', 'Fee Share'), exactly one column title per field in 'recordFields' (columns.count == recordFields.count), and each row in 'rows' must have the exact same number of cells as columns. For a chart, 'recordFields' must be [label (text), value (number), series (text)] in exact order; never use a numeric field in the third position. Each point in 'points' must have a unique [series, label] pair. For a timeline, 'recordFields' must be in exact ['start', 'title', 'end'] order. Never replace a requested record projection with static rows, prose, or invented data.")
+          let componentModel = LanguageModelSession(instructions: Self.layoutComponentInstructions(hostGuidance: hostGuidance))
           let componentPrompt = Self.componentPrompt(layoutPrompt: "Catalog:\n" + String(decoding: catalog, as: UTF8.self), slotData: slotData)
           try Task.checkCancellation()
           let response = try await componentModel.respond(to: componentPrompt, schema: Self.convertSchema(componentSchemaData),

@@ -9,14 +9,68 @@ import SwiftUIIntelligence
   #expect(throws: UIError.self) { try document.validateRecordFields(signatures: signatures) }
 }
 
-@Test func tableProjectionDereferencesTargetEntityIDsToHumanNames() throws {
+// Given a row ID that matches a row in another collection, when no display field is declared,
+// then the stored row ID is shown. A field named "name" is not special.
+@Test func tableProjectionKeepsRowIDsWithoutADeclaredDisplayField() throws {
   let json = #"{"id":"table","type":"table","columns":["Person"],"rows":[["Pending"]],"recordSource":"assignments","recordFields":["personID"]}"#
   let node = try JSONDecoder().decode(UINode.self, from: Data(json.utf8))
-  let rows = try node.resolvedRows(in: [
-    "people": [.init(id: "p-ada", values: ["name": .text("Ada")])],
-    "assignments": [.init(id: "a-1", values: ["personID": .text("p-ada")])]
+  let records = [
+    "people": [RecordRow(id: "p-ada", values: ["name": .text("Ada")])],
+    "assignments": [RecordRow(id: "a-1", values: ["personID": .text("p-ada")])]
+  ]
+  #expect(try node.resolvedRows(in: records) == [["p-ada"]])
+  #expect(try node.resolvedRows(in: records, referenceDisplay: { collection, field, id in
+    collection == "assignments" && field == "personID" && id == "p-ada" ? "Ada" : nil
+  }) == [["Ada"]])
+}
+
+// Given a host-declared display field, when a reference cell names an existing target row,
+// then the cell displays that field. The stored value stays the row ID.
+@Test @MainActor func declaredDisplayFieldShowsTargetTextWithoutChangingStoredIDs() throws {
+  let registry = try CalculationRegistry([
+    .init(id: "assign", inputs: [:], outputs: [:],
+      recordInputs: ["people": .init(fields: ["name": .text]),
+        "assignments": .init(fields: ["personID": .text, "note": .text])],
+      recordOutputs: ["pairs": .init(fields: ["personID": .text])],
+      recordReferences: [.init(input: "assignments", field: "personID", targetInput: "people", displayField: "name")]) { _, records in
+      CalculationResult(values: [:], records: ["pairs": records["assignments"]!.map {
+        RecordRow(id: $0.id, values: ["personID": $0.values["personID"]!])
+      }])
+    }
   ])
-  #expect(rows == [["Ada"]])
+  let json = #"{"version":1,"records":[{"id":"people","schema":{"fields":{"name":"text"}},"rows":[{"id":"p-ada","values":{"name":"Ada"}}]},{"id":"assignments","schema":{"fields":{"personID":"text","note":"text"}},"rows":[{"id":"a-1","values":{"personID":"p-ada","note":"n"}}]}],"calculations":[{"id":"calc","capability":"assign","inputs":{},"outputs":{},"recordInputs":{"people":"people","assignments":"assignments"},"recordOutputs":{"pairs":"pairs"}}],"root":{"id":"table","type":"table","columns":["Person","Note"],"rows":[["",""]],"recordSource":"assignments","recordFields":["personID","note"]}}"#
+  let document = try UIDocument.decode(Data(json.utf8), registeredActions: [], registeredCalculations: registry.names)
+  let state = DocumentState()
+  try state.load(document, calculations: registry)
+  #expect(state.referenceDisplay(collection: "assignments", field: "personID", value: .text("p-ada")) == "Ada")
+  #expect(state.records["assignments"]?.first?.values["personID"] == .text("p-ada"))
+  #expect(state.referenceDisplay(collection: "assignments", field: "personID", value: .text("p-unknown")) == nil)
+  #expect(state.referenceDisplay(collection: "assignments", field: "note", value: .text("p-ada")) == nil)
+  #expect(try document.root.resolvedRows(in: state.records) == [["p-ada", "n"]])
+  #expect(try document.root.resolvedRows(in: state.records, referenceDisplay: {
+    state.referenceDisplay(collection: $0, field: $1, value: .text($2))
+  }) == [["Ada", "n"]])
+}
+
+// Given a display field declaration, when it is checked, then it must name a text field of the
+// target input. Any other name is rejected instead of falling back to a guessed field.
+@Test @MainActor func referenceDisplayFieldMustNameATextFieldOfItsTarget() throws {
+  func registry(_ displayField: String?) throws -> CalculationRegistry {
+    try CalculationRegistry([
+      .init(id: "assign", inputs: [:], outputs: ["total": .number],
+        recordInputs: ["people": .init(fields: ["name": .text, "age": .number]),
+          "assignments": .init(fields: ["personID": .text])],
+        recordOutputs: [:],
+        recordReferences: [.init(input: "assignments", field: "personID", targetInput: "people", displayField: displayField)]) { _, _ in
+        CalculationResult(values: ["total": .number(0)])
+      }
+    ])
+  }
+  #expect(throws: Never.self) { try registry("name") }
+  #expect(throws: Never.self) { try registry(nil) }
+  #expect(throws: UIError.self) { try registry("age") }
+  #expect(throws: UIError.self) { try registry("missing") }
+  #expect(throws: UIError.self) { try registry("") }
 }
 
 @Test func tableProjectionPreservesFractionalNumericFacts() throws {

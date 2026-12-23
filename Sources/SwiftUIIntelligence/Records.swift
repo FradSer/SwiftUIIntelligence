@@ -104,7 +104,10 @@ extension UINode {
     }
   }
 
-  public func resolvedRows(in records: [String: [RecordRow]]) throws -> [[String]] {
+  /// `referenceDisplay` supplies host-declared display text for a reference cell, given the
+  /// collection ID, the field name and the stored row ID. It is presentation only.
+  public func resolvedRows(in records: [String: [RecordRow]],
+    referenceDisplay: (String, String, String) -> String? = { _, _, _ in nil }) throws -> [[String]] {
     guard let recordSource else { return rows }
     guard let collection = records[recordSource] else { throw UIError("Table record collection is not available.") }
     return try collection.map { row in
@@ -112,13 +115,7 @@ extension UINode {
         guard let value = row.values[field] else { throw UIError("Table references an unknown record field.") }
         switch value {
         case .text(let text):
-          for (_, targetRows) in records {
-            if let target = targetRows.first(where: { $0.id == text }),
-               case .text(let name) = target.values["name"] {
-              return name
-            }
-          }
-          return text
+          return referenceDisplay(recordSource, field, text) ?? text
         case .number(let number):
           let text = String(number)
           return text.hasSuffix(".0") ? String(text.dropLast(2)) : text
@@ -129,7 +126,7 @@ extension UINode {
   }
 }
 
-public struct RecordSchema: Codable, Sendable {
+public struct RecordSchema: Codable, Sendable, Equatable {
   public let fields: [String: CalculationRegistry.ValueKind]
 
   public init(fields: [String: CalculationRegistry.ValueKind]) { self.fields = fields }

@@ -18,28 +18,21 @@ struct RecordTableView: View {
   }
 
   @ViewBuilder private func rowView(source: String, row: RecordRow) -> some View {
-    // If the table displays exactly two fields (one primary name/title and one value/editor),
-    // format them concisely on a single horizontal row like Apple Settings / Home rows.
-    let presentFields = node.recordFields.filter { row.values[$0] != nil }
-    if presentFields.count == 2,
-       let nameIndex = node.recordFields.firstIndex(where: {
-         let f = $0.lowercased()
-         return f == "name" || f == "title" || f == "item" || f == "person" || f == "itemid" || f == "personid"
-       }),
-       let valueIndex = node.recordFields.firstIndex(where: { $0 != node.recordFields[nameIndex] }),
-       let nameVal = row.values[node.recordFields[nameIndex]],
-       let val = row.values[node.recordFields[valueIndex]] {
-      let nameField = node.recordFields[nameIndex]
-      let valField = node.recordFields[valueIndex]
+    // Two displayed fields with exactly one editable field read like a settings row: the fixed
+    // value on the left, its editor on the right. The choice is structural; no field name is special.
+    let displayed = node.recordFields.enumerated().filter { row.values[$0.element] != nil }
+    let editable = displayed.filter { node.editableFields.contains($0.element) }
+    if displayed.count == 2, editable.count == 1,
+      let fixed = displayed.first(where: { $0.element != editable[0].element }),
+      let fixedValue = row.values[fixed.element], let editedValue = row.values[editable[0].element] {
       HStack(alignment: .center, spacing: 12) {
-        VStack(alignment: .leading, spacing: 2) {
-          Text(display(nameVal))
-            .font(.body.weight(.medium))
-            .foregroundStyle(.primary)
-            .accessibilityIdentifier(identifier(row.id, nameField, nameIndex))
-        }
+        Text(display(source: source, field: fixed.element, value: fixedValue))
+          .font(.body.weight(.medium))
+          .foregroundStyle(.primary)
+          .accessibilityIdentifier(identifier(row.id, fixed.element, fixed.offset))
         Spacer(minLength: 16)
-        cellControl(source: source, row: row.id, field: valField, column: valueIndex, label: cleanLabel(node.columns[valueIndex]), value: val)
+        cellControl(source: source, row: row.id, field: editable[0].element, column: editable[0].offset,
+          label: node.columns[editable[0].offset], value: editedValue)
       }
     } else {
       VStack(alignment: .leading, spacing: 10) {
@@ -53,7 +46,7 @@ struct RecordTableView: View {
   }
 
   @ViewBuilder private func cellControl(source: String, row: String, field: String, column: Int, label: String, value: StateValue) -> some View {
-    if node.editableFields.contains(field) && !isReferenceValue(value) {
+    if isEditable(source: source, field: field, value: value) {
       switch value {
       case .text(let text):
         TextField(label, text: Binding(get: {
@@ -80,7 +73,7 @@ struct RecordTableView: View {
           .accessibilityIdentifier(identifier(row, field, column))
       }
     } else {
-      Text(display(value))
+      Text(display(source: source, field: field, value: value))
         .font(.body.monospacedDigit())
         .foregroundStyle(.secondary)
         .accessibilityIdentifier(identifier(row, field, column))
@@ -88,58 +81,39 @@ struct RecordTableView: View {
   }
 
   @ViewBuilder private func cell(source: String, row: String, field: String, column: Int, label: String, value: StateValue) -> some View {
-    let displayLabel = cleanLabel(label)
-    if node.editableFields.contains(field) && !isReferenceValue(value) {
+    if isEditable(source: source, field: field, value: value) {
       switch value {
       case .text(let text):
-        TextField(displayLabel, text: Binding(get: {
+        TextField(label, text: Binding(get: {
           if case .text(let current) = current(source, row, field) { return current }
           return text
         }, set: { update(source, row, field, .text($0)) }))
-          .accessibilityLabel(displayLabel).accessibilityIdentifier(identifier(row, field, column))
+          .accessibilityLabel(label).accessibilityIdentifier(identifier(row, field, column))
       case .number(let number):
-        LabeledContent(displayLabel) {
-          TextField(displayLabel, value: Binding(get: {
+        LabeledContent(label) {
+          TextField(label, value: Binding(get: {
             if case .number(let current) = current(source, row, field) { return current }
             return number
           }, set: { update(source, row, field, .number($0)) }), format: .number)
             .multilineTextAlignment(.trailing).accessibilityIdentifier(identifier(row, field, column))
         }
       case .boolean(let enabled):
-        Toggle(displayLabel, isOn: Binding(get: {
+        Toggle(label, isOn: Binding(get: {
           if case .boolean(let current) = current(source, row, field) { return current }
           return enabled
         }, set: { update(source, row, field, .boolean($0)) }))
           .accessibilityIdentifier(identifier(row, field, column))
       }
     } else {
-      LabeledContent(displayLabel) {
-        Text(display(value)).accessibilityIdentifier(identifier(row, field, column))
+      LabeledContent(label) {
+        Text(display(source: source, field: field, value: value)).accessibilityIdentifier(identifier(row, field, column))
       }
     }
   }
 
-  private func cleanLabel(_ label: String) -> String {
-    let lower = label.lowercased()
-    if lower == "item id" || lower == "itemid" { return "Item" }
-    if lower == "person id" || lower == "personid" { return "Person" }
-    if lower == "product id" || lower == "productid" { return "Product" }
-    if lower == "amountminor" { return "Amount" }
-    if lower == "foodminor" { return "Food Share" }
-    if lower == "feeminor" { return "Service Fee" }
-    if lower == "totalminor" { return "Total" }
-    if lower == "payableminor" { return "Payable Total" }
-    return label
-  }
-
-  private func isReferenceValue(_ value: StateValue) -> Bool {
-    guard case .text(let text) = value else { return false }
-    for (_, rows) in state.records {
-      if rows.contains(where: { $0.id == text && $0.values["name"] != nil }) {
-        return true
-      }
-    }
-    return false
+  /// A cell that shows a referenced row's display field keeps its stored row ID, so it is read-only.
+  private func isEditable(source: String, field: String, value: StateValue) -> Bool {
+    node.editableFields.contains(field) && state.referenceDisplay(collection: source, field: field, value: value) == nil
   }
 
   private func identifier(_ row: String, _ field: String, _ column: Int) -> String {
@@ -151,15 +125,10 @@ struct RecordTableView: View {
   private func update(_ source: String, _ row: String, _ field: String, _ value: StateValue) {
     state.editRecord(source, row: row, field: field, to: value)
   }
-  private func display(_ value: StateValue) -> String {
+  private func display(source: String, field: String, value: StateValue) -> String {
+    if let name = state.referenceDisplay(collection: source, field: field, value: value) { return name }
     switch value {
     case .text(let text):
-      for (_, collectionRows) in state.records {
-        if let target = collectionRows.first(where: { $0.id == text }),
-           case .text(let name) = target.values["name"] {
-          return name
-        }
-      }
       return text
     case .number(let number):
       if number.rounded() == number && abs(number) < 1e15 {

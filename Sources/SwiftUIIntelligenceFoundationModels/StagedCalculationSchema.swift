@@ -61,7 +61,7 @@ enum NativeStagedSchema {
         else {
           fields["valueBinding"] = [
             "type": "string", "enum": numberIDs,
-            "description": "State field ID to bind this metric to (select 'output_payable' for payable total)."
+            "description": "State field ID to bind this metric to."
           ]
         }
         metric["properties"] = fields

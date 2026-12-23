@@ -11,7 +11,7 @@ public struct CalculationResult: Sendable {
 
 /// Registration grants local calculation only. The host must not perform external side effects.
 @MainActor public struct CalculationRegistry {
-  public enum ValueKind: String, Codable, Sendable {
+  public enum ValueKind: String, Codable, Sendable, Equatable {
     case text, number, boolean
     /// ISO8601 text that binds only to date state fields. Record fields do not support this kind.
     case instant
@@ -27,9 +27,12 @@ public struct CalculationResult: Sendable {
     /// Host metadata that describes source records. This text is data, not executable instructions.
     public let recordInputDescriptions: [String: String]
     public let inputNumberConstraints: [String: InputNumberConstraint]
-    private enum CodingKeys: String, CodingKey { case id, inputs, outputs, recordInputs, recordOutputs, recordReferences, recordInputDescriptions, inputNumberConstraints }
+    /// Host-authored layout guidance for this capability. The provider passes it unchanged to
+    /// its planning and component calls. It never overrides the contract or supplies facts.
+    public let layoutGuidance: String?
+    private enum CodingKeys: String, CodingKey { case id, inputs, outputs, recordInputs, recordOutputs, recordReferences, recordInputDescriptions, inputNumberConstraints, layoutGuidance }
     public init(from decoder: any Decoder) throws {
-      try checkKeys(decoder, allowed: ["id", "inputs", "outputs", "recordInputs", "recordOutputs", "recordReferences", "recordInputDescriptions", "inputNumberConstraints"])
+      try checkKeys(decoder, allowed: ["id", "inputs", "outputs", "recordInputs", "recordOutputs", "recordReferences", "recordInputDescriptions", "inputNumberConstraints", "layoutGuidance"])
       let container = try decoder.container(keyedBy: CodingKeys.self)
       id = try container.decode(String.self, forKey: .id)
       inputs = try container.decode([String: ValueKind].self, forKey: .inputs)
@@ -39,8 +42,9 @@ public struct CalculationResult: Sendable {
       recordReferences = container.contains(.recordReferences) ? try container.decode([RecordInputReference].self, forKey: .recordReferences) : []
       recordInputDescriptions = container.contains(.recordInputDescriptions) ? try container.decode([String: String].self, forKey: .recordInputDescriptions) : [:]
       inputNumberConstraints = container.contains(.inputNumberConstraints) ? try container.decode([String: InputNumberConstraint].self, forKey: .inputNumberConstraints) : [:]
+      layoutGuidance = container.contains(.layoutGuidance) ? try container.decode(String.self, forKey: .layoutGuidance) : nil
     }
-    public init(id: String, inputs: [String: ValueKind], outputs: [String: ValueKind], recordInputs: [String: RecordSchema] = [:], recordOutputs: [String: RecordSchema] = [:], recordReferences: [RecordInputReference] = [], recordInputDescriptions: [String: String] = [:], inputNumberConstraints: [String: InputNumberConstraint] = [:]) {
+    public init(id: String, inputs: [String: ValueKind], outputs: [String: ValueKind], recordInputs: [String: RecordSchema] = [:], recordOutputs: [String: RecordSchema] = [:], recordReferences: [RecordInputReference] = [], recordInputDescriptions: [String: String] = [:], inputNumberConstraints: [String: InputNumberConstraint] = [:], layoutGuidance: String? = nil) {
       self.id = id
       self.inputs = inputs
       self.outputs = outputs
@@ -49,6 +53,12 @@ public struct CalculationResult: Sendable {
       self.recordReferences = recordReferences
       self.recordInputDescriptions = recordInputDescriptions
       self.inputNumberConstraints = inputNumberConstraints
+      self.layoutGuidance = layoutGuidance
+    }
+
+    static func validLayoutGuidance(_ guidance: String?) -> Bool {
+      guard let guidance else { return true }
+      return !guidance.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && guidance.unicodeScalars.count <= 2000
     }
 
     static func validRecordInputDescriptions(_ descriptions: [String: String], inputs: [String: RecordSchema]) -> Bool {
@@ -69,9 +79,11 @@ public struct CalculationResult: Sendable {
     /// Host metadata only. Keys must name record inputs; text must contain 1–500 Unicode scalars.
     public let recordInputDescriptions: [String: String]
     public let inputNumberConstraints: [String: InputNumberConstraint]
+    /// Host-authored layout guidance, 1–2000 Unicode scalars. The SDK does not interpret it.
+    public let layoutGuidance: String?
     fileprivate let calculate: @MainActor ([String: StateValue], [String: [RecordRow]]) throws -> CalculationResult
 
-    public init(id: String, inputs: [String: ValueKind], outputs: [String: ValueKind], recordReferences: [RecordInputReference] = [], recordInputDescriptions: [String: String] = [:], inputNumberConstraints: [String: InputNumberConstraint] = [:],
+    public init(id: String, inputs: [String: ValueKind], outputs: [String: ValueKind], recordReferences: [RecordInputReference] = [], recordInputDescriptions: [String: String] = [:], inputNumberConstraints: [String: InputNumberConstraint] = [:], layoutGuidance: String? = nil,
       calculate: @escaping @MainActor ([String: StateValue]) throws -> [String: StateValue]) {
       self.id = id
       self.inputs = inputs
@@ -81,10 +93,11 @@ public struct CalculationResult: Sendable {
       self.recordReferences = recordReferences
       self.recordInputDescriptions = recordInputDescriptions
       self.inputNumberConstraints = inputNumberConstraints
+      self.layoutGuidance = layoutGuidance
       self.calculate = { values, _ in CalculationResult(values: try calculate(values)) }
     }
 
-    public init(id: String, inputs: [String: ValueKind], outputs: [String: ValueKind], recordOutputs: [String: RecordSchema], recordReferences: [RecordInputReference] = [], recordInputDescriptions: [String: String] = [:], inputNumberConstraints: [String: InputNumberConstraint] = [:],
+    public init(id: String, inputs: [String: ValueKind], outputs: [String: ValueKind], recordOutputs: [String: RecordSchema], recordReferences: [RecordInputReference] = [], recordInputDescriptions: [String: String] = [:], inputNumberConstraints: [String: InputNumberConstraint] = [:], layoutGuidance: String? = nil,
       calculate: @escaping @MainActor ([String: StateValue]) throws -> CalculationResult) {
       self.id = id
       self.inputs = inputs
@@ -94,9 +107,10 @@ public struct CalculationResult: Sendable {
       self.recordReferences = recordReferences
       self.recordInputDescriptions = recordInputDescriptions
       self.inputNumberConstraints = inputNumberConstraints
+      self.layoutGuidance = layoutGuidance
       self.calculate = { values, _ in try calculate(values) }
     }
-    public init(id: String, inputs: [String: ValueKind], outputs: [String: ValueKind], recordInputs: [String: RecordSchema], recordOutputs: [String: RecordSchema], recordReferences: [RecordInputReference] = [], recordInputDescriptions: [String: String] = [:], inputNumberConstraints: [String: InputNumberConstraint] = [:],
+    public init(id: String, inputs: [String: ValueKind], outputs: [String: ValueKind], recordInputs: [String: RecordSchema], recordOutputs: [String: RecordSchema], recordReferences: [RecordInputReference] = [], recordInputDescriptions: [String: String] = [:], inputNumberConstraints: [String: InputNumberConstraint] = [:], layoutGuidance: String? = nil,
       calculate: @escaping @MainActor ([String: StateValue], [String: [RecordRow]]) throws -> CalculationResult) {
       self.id = id
       self.inputs = inputs
@@ -106,6 +120,7 @@ public struct CalculationResult: Sendable {
       self.recordReferences = recordReferences
       self.recordInputDescriptions = recordInputDescriptions
       self.inputNumberConstraints = inputNumberConstraints
+      self.layoutGuidance = layoutGuidance
       self.calculate = calculate
     }
   }
@@ -119,7 +134,7 @@ public struct CalculationResult: Sendable {
   public let revision = UUID()
   public var names: Set<String> { Set(capabilities.keys) }
   public var signatures: [Signature] {
-    capabilities.values.sorted { $0.id < $1.id }.map { .init(id: $0.id, inputs: $0.inputs, outputs: $0.outputs, recordInputs: $0.recordInputs, recordOutputs: $0.recordOutputs, recordReferences: $0.recordReferences, recordInputDescriptions: $0.recordInputDescriptions, inputNumberConstraints: $0.inputNumberConstraints) }
+    capabilities.values.sorted { $0.id < $1.id }.map { .init(id: $0.id, inputs: $0.inputs, outputs: $0.outputs, recordInputs: $0.recordInputs, recordOutputs: $0.recordOutputs, recordReferences: $0.recordReferences, recordInputDescriptions: $0.recordInputDescriptions, inputNumberConstraints: $0.inputNumberConstraints, layoutGuidance: $0.layoutGuidance) }
   }
 
   private let capabilities: [String: Capability]
@@ -136,7 +151,8 @@ public struct CalculationResult: Sendable {
         capability.recordOutputs.keys.allSatisfy(validIdentifier),
         capability.inputs.keys.allSatisfy(validIdentifier),
         capability.outputs.keys.allSatisfy(validIdentifier),
-        Signature.validRecordInputDescriptions(capability.recordInputDescriptions, inputs: capability.recordInputs) else {
+        Signature.validRecordInputDescriptions(capability.recordInputDescriptions, inputs: capability.recordInputs),
+        Signature.validLayoutGuidance(capability.layoutGuidance) else {
         throw UIError("Invalid calculation signature.")
       }
       for (name, constraint) in capability.inputNumberConstraints {

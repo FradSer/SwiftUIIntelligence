@@ -107,6 +107,28 @@ private struct SnapshotProvider: StreamingDocumentGenerationProvider {
   #expect(Set(definitions.keys).subtracting(["Icon", "Node"]) == Set(ComponentCatalog.components.map(\.rawValue)))
 }
 
+@Test func instructionsDescribeEveryPublicComponent() {
+  // The prompt must not fall behind the renderer: every catalog kind is named in the instructions.
+  let instructions = DocumentGenerationContract.instructions(registeredActions: ["submit"]).lowercased()
+  for kind in ComponentCatalog.components {
+    #expect(instructions.contains(kind.rawValue.lowercased()), "\(kind.rawValue) is missing from the model instructions")
+  }
+}
+
+@Test func unsetHostRequirementsAddNoEmptyListsToInstructions() throws {
+  let request = try DocumentGenerationRequest(messages: [.init(role: .user, content: "Plan.")])
+  #expect(!request.instructions.contains("[]"))
+  #expect(request.instructions.contains("all schema state kinds"))
+  let constrained = try DocumentGenerationRequest(messages: [.init(role: .user, content: "Plan.")],
+    requirements: .init(components: [.table], exactText: ["Exact wording"], controls: [.stepper],
+      stateKinds: [.number], projectedComponents: [.table]))
+  #expect(constrained.instructions.contains("Required node kinds: [\"table\"]"))
+  #expect(constrained.instructions.contains("Required record-backed kinds: [\"table\"]"))
+  #expect(constrained.instructions.contains("Required control types: [\"stepper\"]"))
+  #expect(constrained.instructions.contains("Allowed state kinds: number."))
+  #expect(constrained.instructions.contains("Exact wording"))
+}
+
 @Test @MainActor func timeoutRejectsLateCompletionAndRetainsRetry() async throws {
   let session = DocumentChatSession(provider: IgnoringCancellationProvider(), timeout: .milliseconds(10))
   await session.send("Too slow")

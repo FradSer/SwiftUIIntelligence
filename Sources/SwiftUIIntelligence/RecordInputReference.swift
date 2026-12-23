@@ -5,20 +5,25 @@ public struct RecordInputReference: Codable, Sendable {
   public let input: String
   public let field: String
   public let targetInput: String
+  /// A text field of `targetInput`. When set, a cell of `field` shows that value of the
+  /// referenced row instead of the raw row ID. Display only: the stored value stays the ID.
+  public let displayField: String?
 
-  public init(input: String, field: String, targetInput: String) {
+  public init(input: String, field: String, targetInput: String, displayField: String? = nil) {
     self.input = input
     self.field = field
     self.targetInput = targetInput
+    self.displayField = displayField
   }
 
-  private enum CodingKeys: String, CodingKey { case input, field, targetInput }
+  private enum CodingKeys: String, CodingKey { case input, field, targetInput, displayField }
   public init(from decoder: any Decoder) throws {
-    try checkKeys(decoder, allowed: ["input", "field", "targetInput"])
+    try checkKeys(decoder, allowed: ["input", "field", "targetInput", "displayField"])
     let container = try decoder.container(keyedBy: CodingKeys.self)
     input = try container.decode(String.self, forKey: .input)
     field = try container.decode(String.self, forKey: .field)
     targetInput = try container.decode(String.self, forKey: .targetInput)
+    displayField = container.contains(.displayField) ? try container.decode(String.self, forKey: .displayField) : nil
   }
 
   static func validateSchemas(_ references: [Self], inputs: [String: RecordSchema]) throws {
@@ -26,7 +31,8 @@ public struct RecordInputReference: Codable, Sendable {
     var dependencies: [String: Set<String>] = [:]
     for reference in references {
       guard validIdentifier(reference.input), validIdentifier(reference.field), validIdentifier(reference.targetInput),
-        inputs[reference.input]?.fields[reference.field] == .text, inputs[reference.targetInput] != nil,
+        inputs[reference.input]?.fields[reference.field] == .text, let target = inputs[reference.targetInput],
+        reference.displayField.map { validIdentifier($0) && target.fields[$0] == .text } ?? true,
         sourceFields[reference.input, default: []].insert(reference.field).inserted else {
         throw UIError("Invalid record input reference.")
       }

@@ -40,8 +40,10 @@ private final class GenerationCancellation: Sendable {
   private let provider: any DocumentGenerationProvider
   private let baselineValidation: DocumentValidationPolicy
   private let timeout: Duration?
+  private let repairRounds: Int
   private var timeoutTask: Task<Void, Never>?
   private var generationTask: Task<Data, Error>?
+  private var repairTask: Task<Data, Error>?
   private let registeredActions: Set<String>
   private let calculations: CalculationRegistry?
   /// The renderer uses this same immutable registry for the session lifetime.
@@ -54,9 +56,13 @@ private final class GenerationCancellation: Sendable {
   private var requestID = UUID()
   private var callerCancellation: GenerationCancellation?
 
-  public init(provider: any DocumentGenerationProvider, registeredActions: Set<String> = [], calculations: CalculationRegistry? = nil, requirements: DocumentRequirements = .init(), sourceInputValidation: (@Sendable (String, String, RecordCollection) throws -> Void)? = nil, sourceValidation: @escaping @Sendable (UIDocument) throws -> Void = { _ in }, declarationValidation: @escaping @Sendable (UIDocument) throws -> Void = { _ in }, semanticValidation: @escaping @Sendable (UIDocument) throws -> Void = { _ in }, timeout: Duration? = .seconds(300)) {
+  /// `repairRounds` bounds automatic repair for providers that adopt `DocumentRepairProvider`:
+  /// after a rejected output the session asks the provider to correct it, at most this many
+  /// times (0–3, default 1). Providers without repair support are unaffected.
+  public init(provider: any DocumentGenerationProvider, registeredActions: Set<String> = [], calculations: CalculationRegistry? = nil, requirements: DocumentRequirements = .init(), sourceInputValidation: (@Sendable (String, String, RecordCollection) throws -> Void)? = nil, sourceValidation: @escaping @Sendable (UIDocument) throws -> Void = { _ in }, declarationValidation: @escaping @Sendable (UIDocument) throws -> Void = { _ in }, semanticValidation: @escaping @Sendable (UIDocument) throws -> Void = { _ in }, timeout: Duration? = .seconds(300), repairRounds: Int = 1) {
     self.calculations = calculations
     self.timeout = timeout
+    self.repairRounds = min(max(repairRounds, 0), 3)
     self.baselineValidation = DocumentValidationPolicy(requirements: requirements,
       sourceInputValidation: sourceInputValidation, sourceValidation: sourceValidation,
       declarationValidation: declarationValidation, semanticValidation: semanticValidation)
@@ -111,6 +117,7 @@ private final class GenerationCancellation: Sendable {
     clearPreview()
     timeoutTask?.cancel(); timeoutTask = nil
     generationTask?.cancel(); generationTask = nil
+    repairTask?.cancel(); repairTask = nil
     requestID = UUID()
     phase = document == nil ? .idle : .ready
   }
@@ -127,6 +134,56 @@ private final class GenerationCancellation: Sendable {
     failureKind = nil
     revision = 0
     phase = .idle
+  }
+
+  /// Runs every check a document must pass before it can commit.
+  private func accept(_ data: Data, request: DocumentGenerationRequest,
+    finalValidation: @MainActor @Sendable (UIDocument) throws -> Void) throws -> UIDocument {
+    let document = try UIDocument.decode(data, registeredActions: registeredActions, registeredCalculations: calculations?.names ?? [])
+    if let calculations {
+      let validationState = DocumentState()
+      try validationState.load(document, calculations: calculations, preservingEdits: false)
+    }
+    try request.validateSemantics(document)
+    try finalValidation(document)
+    return document
+  }
+
+  /// Asks a repair-capable provider to correct a rejected output. Rejected bytes never enter the
+  /// conversation history. A failed repair call leaves the original rejection standing.
+  private func repairedDocument(after rejection: any Error, data: Data, request: DocumentGenerationRequest,
+    pending: PendingGeneration, id: UUID) async throws -> UIDocument {
+    guard repairRounds > 0, let provider = provider as? any DocumentRepairProvider else { throw rejection }
+    var rejected = data
+    var current = rejection
+    for round in 1...repairRounds {
+      try Task.checkCancellation()
+      guard requestID == id else { throw CancellationError() }
+      let candidate: Data
+      do {
+        candidate = try await callRepair(provider, DocumentRepairRequest(
+          request: request, rejectedOutput: rejected, validationError: current.localizedDescription, round: round), id: id)
+      } catch {
+        if Task.isCancelled { throw CancellationError() }
+        throw UIError("\(current.localizedDescription) Automatic repair could not run: \(error.localizedDescription)")
+      }
+      try Task.checkCancellation()
+      guard requestID == id else { throw CancellationError() }
+      do {
+        return try accept(candidate, request: request, finalValidation: pending.finalValidation)
+      } catch let next {
+        rejected = candidate
+        current = next
+      }
+    }
+    throw current
+  }
+
+  private func callRepair(_ provider: any DocumentRepairProvider, _ repair: DocumentRepairRequest, id: UUID) async throws -> Data {
+    let task = Task { try await provider.repair(repair) }
+    repairTask = task
+    defer { if requestID == id { repairTask = nil } }
+    return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
   }
 
   private func clearPreviewComponents() {
@@ -207,6 +264,7 @@ private final class GenerationCancellation: Sendable {
         do { try await Task.sleep(for: timeout) } catch { return }
         guard let self, self.requestID == id, self.phase == .generating else { return }
         self.generationTask?.cancel(); self.generationTask = nil
+        self.repairTask?.cancel(); self.repairTask = nil
         self.requestID = UUID()
         self.clearPreview()
         self.failureKind = .provider; self.errorMessage = "Generation timed out. Retry is available."
@@ -217,6 +275,7 @@ private final class GenerationCancellation: Sendable {
       if requestID == id {
         timeoutTask?.cancel(); timeoutTask = nil
         generationTask = nil
+        repairTask = nil
         clearPreview()
       }
     }
@@ -254,16 +313,10 @@ private final class GenerationCancellation: Sendable {
       guard requestID == id else { return }
       let valid: UIDocument
       do {
-        valid = try UIDocument.decode(data, registeredActions: registeredActions, registeredCalculations: calculations?.names ?? [])
-        if let calculations {
-          let validationState = DocumentState()
-          try validationState.load(valid, calculations: calculations, preservingEdits: false)
-        }
-        try request.validateSemantics(valid)
-        try pending.finalValidation(valid)
+        valid = try accept(data, request: request, finalValidation: pending.finalValidation)
       } catch {
         failureKind = .invalidDocument
-        throw error
+        valid = try await repairedDocument(after: error, data: data, request: request, pending: pending, id: id)
       }
       try Task.checkCancellation()
       guard requestID == id, !cancellation.isCancelled else { throw CancellationError() }

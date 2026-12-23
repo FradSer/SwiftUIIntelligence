@@ -10,10 +10,12 @@ public struct GeneratedDocumentView: View {
   @State private var panel: GeneratedDocumentPanel?
   private let actions: ActionRegistry
   private let providerLabel: String
+  private let allowedImageHosts: ImageHostAllowlist
   /// The host supplies this provenance label. It does not come from generated content.
-  public init(provider: any DocumentGenerationProvider, providerLabel: String = "Host-supplied provider", actions: ActionRegistry = ActionRegistry([:]), calculations: CalculationRegistry? = nil, requirements: DocumentRequirements = .init(), sourceInputValidation: (@Sendable (String, String, RecordCollection) throws -> Void)? = nil, sourceValidation: @escaping @Sendable (UIDocument) throws -> Void = { _ in }, declarationValidation: @escaping @Sendable (UIDocument) throws -> Void = { _ in }, semanticValidation: @escaping @Sendable (UIDocument) throws -> Void = { _ in }) {
+  public init(provider: any DocumentGenerationProvider, providerLabel: String = "Host-supplied provider", actions: ActionRegistry = ActionRegistry([:]), calculations: CalculationRegistry? = nil, requirements: DocumentRequirements = .init(), sourceInputValidation: (@Sendable (String, String, RecordCollection) throws -> Void)? = nil, sourceValidation: @escaping @Sendable (UIDocument) throws -> Void = { _ in }, declarationValidation: @escaping @Sendable (UIDocument) throws -> Void = { _ in }, semanticValidation: @escaping @Sendable (UIDocument) throws -> Void = { _ in }, allowedImageHosts: ImageHostAllowlist = []) {
     self.actions = actions
     self.providerLabel = providerLabel
+    self.allowedImageHosts = allowedImageHosts
     _session = State(initialValue: Self.makeSession(provider: provider, actions: actions, calculations: calculations, requirements: requirements, sourceInputValidation: sourceInputValidation, sourceValidation: sourceValidation, declarationValidation: declarationValidation, semanticValidation: semanticValidation))
   }
 
@@ -23,9 +25,10 @@ public struct GeneratedDocumentView: View {
   }
   /// The session supplies the calculation registry. Configure calculations when you create the session.
   /// The calculations argument remains for source compatibility and has no effect.
-  public init(session: DocumentChatSession, actions: ActionRegistry, state: DocumentState, calculations: CalculationRegistry? = nil, providerLabel: String = "Host-supplied provider") {
+  public init(session: DocumentChatSession, actions: ActionRegistry, state: DocumentState, calculations: CalculationRegistry? = nil, providerLabel: String = "Host-supplied provider", allowedImageHosts: ImageHostAllowlist = []) {
     _session = State(initialValue: session); self.actions = actions; _state = State(initialValue: state)
     self.providerLabel = providerLabel
+    self.allowedImageHosts = allowedImageHosts
   }
   public var body: some View {
     VStack(spacing: 12) {
@@ -120,7 +123,7 @@ public struct GeneratedDocumentView: View {
           .accessibilityIdentifier("generated-preview-components")
       }
       if let document = session.document {
-        SwiftUIIntelligenceView(document: document, actions: actions, state: state, calculations: session.calculationRegistry).id(session.revision)
+        SwiftUIIntelligenceView(document: document, actions: actions, state: state, calculations: session.calculationRegistry, allowedImageHosts: allowedImageHosts).id(session.revision)
       } else {
         ContentUnavailableView("Describe your interface", systemImage: "text.bubble", description: Text("Ask for a form, plan, comparison or data report."))
       }

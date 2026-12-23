@@ -42,7 +42,7 @@ The package is business-neutral: it has no weather, finance, or task templates.
 - **Strict contract.** A Draft 2020-12 JSON Schema and the same checks at decode time. The checks
   cover unknown fields, unknown component kinds, the action allowlist, unique IDs, size, depth, and
   table shape.
-- **Native rendering.** 18 component kinds, a semantic SF Symbols allowlist, and native Swift Charts.
+- **Native rendering.** 19 component kinds, a semantic SF Symbols allowlist, and native Swift Charts.
   No generated SwiftUI code.
 - **Typed state.** Native controls edit a typed `DocumentState`. User edits that stay
   schema-compatible survive a reload and navigation.
@@ -142,6 +142,15 @@ kind: `input`, `provider`, or `invalidDocument`.
   `DocumentPreviewView` uses isolated state and inert actions. It disables controls and navigation while keeping scrolling available.
   Previews are provisional component lists, not the final authored container tree. They do not change document history or revision.
   Cancellation, timeout, failure, and final acceptance clear previews; late events cannot restore them.
+- Ordinary Apple documents deliver previews too. Each header, content group, or streamed root
+  child is sent as a complete component once its closing byte has arrived.
+  `StreamingDocumentScanner` reports only complete JSON values from cumulative bytes, and a
+  component waits for the declarations it can depend on. Previews stay read-only.
+- `DocumentRepairProvider` adds one repair round by default (`repairRounds: 0–3`). After
+  validation rejects a complete output, the session asks the provider to correct it with the
+  exact rejection message. Rejected bytes never enter the conversation history, a repaired
+  output passes the same validation, and a failed repair call leaves the original rejection
+  standing. Providers without repair support are called once.
 
 Keep one `DocumentState` per document. `load(document, preservingEdits: false)` resets the defaults.
 Local edits do not enter the prompt or the trace log. The host owns side effects, sensitive data,
@@ -185,7 +194,7 @@ context.
 
 The authoritative list is `ComponentCatalog.components` (`UINode.Kind.allCases`):
 `vstack`, `hstack`, `grid`, `text`, `button`, `section`, `list`, `table`, `callout`, `metric`,
-`iconList`, `badge`, `progress`, `chart`, `form`, `control`, `navigationLink`, `timeline`.
+`iconList`, `badge`, `progress`, `chart`, `form`, `control`, `navigationLink`, `timeline`, `image`.
 
 - **Charts.** Multi-series line, area, bar, donut, and radar. At most 32 points, 4 series, and one
   unique label per series. A donut uses one non-negative series with a positive sum. A radar uses one
@@ -196,10 +205,18 @@ The authoritative list is `ComponentCatalog.components` (`UINode.Kind.allCases`)
   value is an ISO 8601 instant.
 - **Navigation.** A `navigationLink` points to an existing section ID. The host supplies the
   `NavigationStack`. A native generation request is bounded to one first-level route.
-- **Symbols.** `SymbolCatalog.keys` holds 64 semantic keys for information and status, tasks and
+- **Symbols.** `SymbolCatalog.keys` holds 88 semantic keys for information and status, tasks and
   calendars, people, devices and security, commerce, nature, and weather. The JSON uses a semantic key
   such as `people` or `rain`; it never names an arbitrary SF Symbol. An unknown but well-formed key
   renders as `questionmark.circle`. A malformed key or a URL is rejected.
+- **Icon tints.** An icon renders in the primary color unless the host declares a tint for its exact
+  key with `.environment(\.iconTints, ["food": .green])`. The SDK never infers a tint from an icon
+  name.
+- **Images.** An `image` has bounded `url`, `alt`, and `aspectRatio`. The renderer fetches a URL
+  only when its host is in the host's `allowedImageHosts` allowlist (exact, case-insensitive, http
+  or https). An empty allowlist shows the placeholder and makes no request, a redirect that leaves
+  the allowlist is refused, and previews never load images. `SwiftUIIntelligenceView`,
+  `GeneratedDocumentView`, and `OnDeviceGeneratedView` take the allowlist; the default is empty.
 
 Example document:
 
@@ -247,6 +264,9 @@ configuration, sends a Bearer header, and reads at most 64 KiB. The endpoint mus
 loopback HTTP is the only exception, for a local model server. An OpenAI-compatible endpoint cannot
 express a guided-generation schema, so the provider puts the instructions and the schema text in the
 system message. The reply passes the same strict validation as every other provider.
+When validation rejects a reply, the session asks the endpoint to correct it once: the repair
+call repeats the request with the rejected output (while it is at most 32 KiB) and the
+validation message appended.
 
 The example prefers Apple generation. It does not configure or call a third-party service.
 Never put a model key in the client or in the source.
@@ -350,6 +370,12 @@ Omitting the dictionary preserves existing behavior. Constraints supply no sourc
 Optional `recordInputDescriptions` supplies host-authored parameter meanings for native collection generation.
 Descriptions must name declared inputs, contain nonblank text, and use at most 500 Unicode scalars each.
 The provider passes them unchanged; they do not define page templates or calculation maps.
+Optional `layoutGuidance` on a signature is host-authored layout guidance for that capability, 1–2000 Unicode scalars.
+The native provider appends it unchanged to its slot-planning and component instructions. The SDK does not read it,
+and it never overrides the contract or supplies facts. The SDK contains no per-capability slot plan.
+A `recordReferences` entry can name a `displayField`, a text field of the target input. A cell of the reference
+field then shows that value of the referenced row instead of the raw row ID and stays read-only. The stored value
+remains the row ID. Without `displayField` the ID is shown.
 Optional `sourceInputValidation` on `DocumentGenerationRequest` and `DocumentChatSession` receives
 (capability ID, input parameter, collection). Use a pure callback to reject source facts before a native
 reference-stage collection becomes a dependency target. Final acceptance checks bound source inputs again,
@@ -374,6 +400,7 @@ Other full live attempts still fail. The latest minimal scalar control preserves
 Schema tests and synthetic native interactions do not establish model completeness or generalization.
 Validated read-only component previews are supported separately from cumulative snapshots.
 Synthetic phone/iPad tests verify inert interactions, multi-component scrolling, cancellation and failure retention, and final-only interaction enabling. A minimal live Apple request emits preview events.
+Ordinary documents without calculations deliver the same previews from the grouped and direct paths. That wiring is covered by scanner and emitter tests only; this round had no live Apple run.
 The documented progressive machinery matrix has passed within its synthetic/native and minimal live scope.
 Complete live examples and unseen-input generalization remain unverified.
 
@@ -381,7 +408,8 @@ Complete live examples and unseen-input generalization remain unverified.
 
 - No OpenUI Lang, generated Swift, dynamic code execution, or keyword routing to a business template.
 - No arbitrary SwiftUI API, expression, selector, reflection, path, URL action, or custom drawing.
-- No images, `AsyncImage`, maps, media, file access, calendar, contacts, notifications, or payments.
+- No arbitrary image assets, maps, media, file access, calendar, contacts, notifications, or payments.
+  Generated image URLs load only from allowlisted hosts.
 - No generated permission request, cloud resource, or entitlement.
 - No background task, database, or persisted private chat.
 - No business rule in the SDK. The host supplies domain validation when it needs it.

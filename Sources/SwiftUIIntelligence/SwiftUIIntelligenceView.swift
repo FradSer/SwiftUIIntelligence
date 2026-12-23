@@ -14,13 +14,18 @@ import SwiftUI
   @State private var loadedIdentity: LoadIdentity?
   @State private var actionPending = false
   @State private var result = "Ready. Tap an action to call the host."
+  /// Tree facts the body needs, derived once per view value instead of once per access.
+  private let index: DocumentIndex
+  /// Hosts approved for generated image URLs. Empty means no generated image is fetched.
+  private let imageAllowlist: ImageHostAllowlist
 
-  public init(data: Data, actions: ActionRegistry, embedded: Bool = false, scrollTargetID: String? = nil, state: DocumentState? = nil, calculations: CalculationRegistry? = nil) {
+  public init(data: Data, actions: ActionRegistry, embedded: Bool = false, scrollTargetID: String? = nil, state: DocumentState? = nil, calculations: CalculationRegistry? = nil, allowedImageHosts: ImageHostAllowlist = []) {
     self.calculations = calculations
     self.suppliedState = state
     self.actions = actions
     self.embedded = embedded
     self.scrollTargetID = scrollTargetID
+    imageAllowlist = allowedImageHosts
     do {
       document = try UIDocument.decode(data, registeredActions: actions.names, registeredCalculations: calculations?.names ?? [])
       error = nil
@@ -28,14 +33,16 @@ import SwiftUI
       document = nil
       self.error = error.localizedDescription
     }
+    index = DocumentIndex(document)
   }
 
-  public init(document: UIDocument, actions: ActionRegistry, embedded: Bool = false, scrollTargetID: String? = nil, state: DocumentState? = nil, calculations: CalculationRegistry? = nil) {
+  public init(document: UIDocument, actions: ActionRegistry, embedded: Bool = false, scrollTargetID: String? = nil, state: DocumentState? = nil, calculations: CalculationRegistry? = nil, allowedImageHosts: ImageHostAllowlist = []) {
     self.calculations = calculations
     self.suppliedState = state
     self.actions = actions
     self.embedded = embedded
     self.scrollTargetID = scrollTargetID
+    imageAllowlist = allowedImageHosts
     do {
       try document.validate(registeredActions: actions.names, registeredCalculations: calculations?.names ?? [])
       self.document = document
@@ -44,17 +51,42 @@ import SwiftUI
       self.document = nil
       self.error = error.localizedDescription
     }
+    index = DocumentIndex(document)
   }
 
+  /// The document is immutable, so its own value identifies a load. Comparing it costs a tree
+  /// walk; re-encoding canonical JSON on every body evaluation cost far more.
   private struct LoadIdentity: Equatable {
-    let documentJSON: Data?
+    let document: UIDocument?
     let registryRevision: UUID?
     let stateIdentity: ObjectIdentifier
   }
 
   private var loadIdentity: LoadIdentity {
-    LoadIdentity(documentJSON: document.flatMap { try? DocumentGenerationContract.canonicalJSON($0) },
-      registryRevision: calculations?.revision, stateIdentity: ObjectIdentifier(suppliedState ?? localState))
+    LoadIdentity(document: document, registryRevision: calculations?.revision,
+      stateIdentity: ObjectIdentifier(suppliedState ?? localState))
+  }
+
+  private struct DocumentIndex {
+    let destinations: [String: UINode]
+    let containsForm: Bool
+    let containsAction: Bool
+
+    init(_ document: UIDocument?) {
+      guard let document else {
+        destinations = [:]
+        containsForm = false
+        containsAction = false
+        return
+      }
+      var nodes: [UINode] = []
+      func visit(_ node: UINode) { nodes.append(node); node.children.forEach(visit) }
+      visit(document.root)
+      let references = Set(nodes.filter { $0.type == .navigationLink }.map(\.destination))
+      destinations = Dictionary(uniqueKeysWithValues: nodes.filter { references.contains($0.id) }.map { ($0.id, $0) })
+      containsForm = nodes.contains { $0.type == .form }
+      containsAction = nodes.contains { !$0.action.isEmpty }
+    }
   }
 
   public var body: some View {
@@ -72,7 +104,8 @@ import SwiftUI
       .accessibilityElement(children: .contain)
       .accessibilityIdentifier("sdk-native-glass-document")
       .environment(suppliedState ?? localState)
-      .environment(\.documentDestinations, destinations)
+      .environment(\.documentDestinations, index.destinations)
+      .environment(\.imageHostAllowlist, imageAllowlist)
       .task(id: loadIdentity) {
         if let document {
           calculationError = nil
@@ -99,10 +132,10 @@ import SwiftUI
         Group {
           ScrollViewReader { proxy in
             Group {
-              if containsForm(document.root) {
+              if index.containsForm {
                 Form {
                   if document.root.type == .vstack {
-                    ForEach(document.root.children.filter { destinations[$0.id] == nil }) {
+                    ForEach(document.root.children.filter { index.destinations[$0.id] == nil }) {
                       NodeView(node: $0, run: run, showsSurface: false)
                     }
                   } else {
@@ -127,7 +160,7 @@ import SwiftUI
         }
         .safeAreaInset(edge: .bottom, spacing: 12) {
           VStack(spacing: 12) {
-            if containsAction(document.root) || !document.floatingActions.isEmpty {
+            if index.containsAction || !document.floatingActions.isEmpty {
               Text(result)
               .font(.callout)
               .multilineTextAlignment(.center)
@@ -168,21 +201,6 @@ import SwiftUI
     }
   }
 
-  private var destinations: [String: UINode] {
-    guard let document else { return [:] }
-    var nodes: [UINode] = []; func visit(_ n: UINode) { nodes.append(n); n.children.forEach(visit) }; visit(document.root)
-    let references = Set(nodes.filter { $0.type == .navigationLink }.map(\.destination))
-    return Dictionary(uniqueKeysWithValues: nodes.filter { references.contains($0.id) }.map { ($0.id, $0) })
-  }
-
-  private func containsForm(_ node: UINode) -> Bool {
-    node.type == .form || node.children.contains(where: containsForm)
-  }
-
-  private func containsAction(_ node: UINode) -> Bool {
-    !node.action.isEmpty || node.children.contains(where: containsAction)
-  }
-
   private func run(_ name: String) {
     guard !actionPending else { return }
     actionPending = true; result = "Working…"
@@ -204,6 +222,7 @@ private struct NodeView: View {
   @Environment(DocumentState.self) private var state
   @Environment(\.documentDestinations) private var destinations
   @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.imageHostAllowlist) private var imageAllowlist
   let node: UINode
   let run: (String) -> Void
   var showsSurface = true
@@ -308,7 +327,7 @@ private struct NodeView: View {
           }
           Group {
             if !node.editableFields.isEmpty { RecordTableView(node: node) }
-            else if let rows = try? node.resolvedRows(in: state.records) {
+            else if let rows = try? node.resolvedRows(in: state.records, referenceDisplay: { state.referenceDisplay(collection: $0, field: $1, value: .text($2)) }) {
               if rows.isEmpty { Text("No matching items.") }
               else {
                 ViewThatFits(in: .horizontal) {
@@ -395,7 +414,7 @@ private struct NodeView: View {
         } else { Text("Timeline values are not available.") }
       })
     case .image:
-      AnyView(ImageView(node: node))
+      AnyView(AllowlistedImageView(node: node, allowlist: imageAllowlist))
     case .button:
       AnyView(
         Button { run(node.action) } label: {
@@ -552,66 +571,5 @@ private struct ControlNodeView: View {
         }
       }
     }
-  }
-}
-
-private struct ImageView: View {
-  let node: UINode
-  var body: some View {
-    let ratio = CGFloat(node.aspectRatio ?? 1.4)
-    GeometryReader { geo in
-      Group {
-        if !node.url.isEmpty, let url = URL(string: node.url), url.scheme == "http" || url.scheme == "https" {
-          AsyncImage(url: url) { phase in
-            switch phase {
-            case .success(let image):
-              image
-                .resizable()
-                .aspectRatio(contentMode: .fill)
-                .frame(width: geo.size.width, height: geo.size.height)
-                .clipped()
-            case .failure:
-              placeholder
-            case .empty:
-              ZStack {
-                placeholder
-                ProgressView()
-              }
-            @unknown default:
-              placeholder
-            }
-          }
-        } else {
-          placeholder
-        }
-      }
-      .frame(width: geo.size.width, height: geo.size.height)
-    }
-    .aspectRatio(ratio, contentMode: .fit)
-    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-    .accessibilityElement(children: .ignore)
-    .accessibilityLabel(node.alt.isEmpty ? (node.title.isEmpty ? "Image" : node.title) : node.alt)
-    .accessibilityIdentifier(node.id)
-  }
-
-  private var placeholder: some View {
-    ZStack {
-      LinearGradient(
-        colors: [Color.secondary.opacity(0.12), Color.secondary.opacity(0.06)],
-        startPoint: .topLeading,
-        endPoint: .bottomTrailing
-      )
-      VStack(spacing: 6) {
-        Image(systemName: SymbolCatalog.systemName(for: node.icon ?? "photo"))
-          .font(.title2)
-          .foregroundStyle(.secondary)
-        if !node.title.isEmpty {
-          Text(node.title)
-            .font(.caption)
-            .foregroundStyle(.secondary)
-        }
-      }
-    }
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
   }
 }

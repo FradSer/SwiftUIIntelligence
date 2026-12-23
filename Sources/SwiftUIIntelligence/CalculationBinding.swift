@@ -1,7 +1,7 @@
 import Foundation
 
 /// Names map capability parameters to declared state field IDs, never property paths.
-public struct CalculationBinding: Codable, Sendable {
+public struct CalculationBinding: Codable, Sendable, Equatable {
   public let id: String
   public let capability: String
   public let inputs: [String: String]

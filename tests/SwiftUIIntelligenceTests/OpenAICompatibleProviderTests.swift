@@ -97,6 +97,55 @@ private func openAIEnvelope(_ content: String) -> Data {
     #expect(messages.last?["content"] as? String == "Change the morning slot.")
   }
 
+  @Test func repairRequestContinuesTheConversationWithTheRejectedOutput() throws {
+    let request = try DocumentGenerationRequest(messages: [.init(role: .user, content: "Plan the desk rota.")])
+    let rejected = Data(#"{"version":1,"root":{"id":"r","type":"swift"}}"#.utf8)
+    let repair = DocumentRepairRequest(request: request, rejectedOutput: rejected,
+      validationError: "Unknown component 'swift'.", round: 1)
+    let body = try OpenAICompatibleDocumentProvider.body(for: repair, model: "stub-model")
+    let root = try #require(try JSONSerialization.jsonObject(with: body) as? [String: Any])
+
+    #expect((root["response_format"] as? [String: Any])?["type"] as? String == "json_object")
+    #expect(root["stream"] as? Bool == false)
+    let messages = try #require(root["messages"] as? [[String: Any]])
+    #expect(messages.map { $0["role"] as? String } == ["system", "user", "assistant", "user"])
+    #expect(messages[1]["content"] as? String == "Plan the desk rota.")
+    #expect(messages[2]["content"] as? String == String(decoding: rejected, as: UTF8.self))
+    let followUp = try #require(messages[3]["content"] as? String)
+    #expect(followUp.contains("Unknown component 'swift'."))
+    #expect(followUp.contains("complete corrected document"))
+    #expect(!followUp.contains("too large"))
+  }
+
+  @Test func oversizedRejectedOutputIsOmittedFromRepair() throws {
+    let request = try DocumentGenerationRequest(messages: [.init(role: .user, content: "Plan the desk rota.")])
+    let rejected = Data(String(repeating: "x", count: OpenAICompatibleDocumentProvider.repairOutputByteLimit + 1).utf8)
+    let repair = DocumentRepairRequest(request: request, rejectedOutput: rejected, validationError: "Rejected.", round: 1)
+    let root = try #require(try JSONSerialization.jsonObject(with: OpenAICompatibleDocumentProvider.body(for: repair, model: "m")) as? [String: Any])
+    let messages = try #require(root["messages"] as? [[String: Any]])
+    #expect(messages.map { $0["role"] as? String } == ["system", "user", "user"])
+    #expect((messages.last?["content"] as? String)?.contains("too large") == true)
+  }
+
+  @Test func repairUsesTheSameTransportChecks() async throws {
+    let provider = try OpenAICompatibleDocumentProvider(
+      endpoint: URL(string: "https://models.example.com/v1/chat/completions")!, apiKey: "k",
+      model: "stub-model", session: stubSession(), maxResponseBytes: 65_536)
+    let request = try DocumentGenerationRequest(messages: [.init(role: .user, content: "Plan it.")])
+    let repair = DocumentRepairRequest(request: request, rejectedOutput: Data("{}".utf8), validationError: "Rejected.", round: 1)
+
+    StubURLProtocol.install(.init(status: 200, contentType: "application/json", body: openAIEnvelope(stubDocumentJSON)))
+    let raw = try await provider.repair(repair)
+    #expect(try UIDocument.decode(raw, registeredActions: []).root.children.first?.text == "Volunteer plan")
+
+    StubURLProtocol.install(.init(status: 500, contentType: "application/json", body: openAIEnvelope(stubDocumentJSON)))
+    await #expect(throws: UIError.self) { try await provider.repair(repair) }
+
+    StubURLProtocol.install(.init(status: 200, contentType: "text/html", body: openAIEnvelope(stubDocumentJSON)))
+    await #expect(throws: UIError.self) { try await provider.repair(repair) }
+    StubURLProtocol.install(nil)
+  }
+
   @Test func assistantContentBecomesADecodableDocument() async throws {
     let provider = try OpenAICompatibleDocumentProvider(
       endpoint: URL(string: "https://models.example.com/v1/chat/completions")!, apiKey: "k",

@@ -3,6 +3,7 @@ import Foundation
 import AppKit
 #endif
 import FoundationModels
+import SwiftUI
 import SwiftUIIntelligenceFoundationModels
 import SwiftUIIntelligenceWeatherDemo
 import Testing
@@ -286,12 +287,43 @@ private func decodeNode(_ node: String) throws -> UIDocument {
   #expect(redecoded.root.children[1].children.count == 3)
 }
 
-@Test func semanticColorGenerationInstructionsGuideHomeViewTiles() throws {
+// Given the general instructions, when they are built, then they keep the generic cardColor rules
+// and map no business category to a color.
+@Test func semanticColorInstructionsNameNoBusinessCategories() {
   let instructions = DocumentGenerationContract.instructions(registeredActions: [])
-  #expect(instructions.contains("Apple Home tiles"))
   #expect(instructions.contains("cardColor on nodes and timeline events"))
-  #expect(instructions.contains("orange for limits/conditions"))
-  #expect(instructions.contains("blue for products/selection"))
-  #expect(instructions.contains("green for totals/money/shopping"))
-  #expect(instructions.contains("purple for timeline/shares"))
+  #expect(instructions.contains("Keep each supplied category consistent"))
+  for mapping in ["limits/conditions", "products/selection", "totals/money", "timeline/shares", "shopping", "cooking"] {
+    #expect(!instructions.contains(mapping), "Instructions map the business category '\(mapping)' to a color")
+  }
+}
+
+// Given the icon tint environment, when a host declares tints, then they resolve by exact icon key
+// only; an undeclared key has no tint.
+@Test func iconTintsAreHostDeclaredByExactKey() {
+  var environment = EnvironmentValues()
+  #expect(environment.iconTints.isEmpty)
+  environment.iconTints = ["food": .green]
+  #expect(environment.iconTints["food"] == .green)
+  #expect(environment.iconTints["Food"] == nil)
+  #expect(environment.iconTints["seafood"] == nil)
+}
+
+// Given the core SDK sources, when they are scanned, then no file infers an icon tint from an icon
+// name keyword. Hosts own that vocabulary.
+@Test func sdkSourcesContainNoIconTintKeywordTable() throws {
+  let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+    .deletingLastPathComponent()
+  let directory = root.appendingPathComponent("Sources/SwiftUIIntelligence")
+  let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+    .filter { $0.pathExtension == "swift" }
+  #expect(!files.isEmpty)
+  let keywords = ["food", "meal", "cart", "money", "receipt", "slider", "tune", "filter", "temp", "check",
+    "list", "water", "drop", "time", "calendar", "schedule", "tag", "ruler", "scale"]
+  for file in files {
+    let source = try String(contentsOf: file, encoding: .utf8)
+    for keyword in keywords where source.contains("contains(\"\(keyword)\")") {
+      Issue.record("\(file.lastPathComponent) infers an icon tint from the keyword '\(keyword)'")
+    }
+  }
 }

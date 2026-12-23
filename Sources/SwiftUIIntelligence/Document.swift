@@ -29,7 +29,7 @@ public enum CardColor: String, Codable, CaseIterable, Sendable {
 }
 
 /// Immutable nodes can only be created by the constrained decoder.
-public struct UINode: Codable, Identifiable, Sendable {
+public struct UINode: Codable, Identifiable, Sendable, Equatable {
   public enum Kind: String, Codable, Sendable, CaseIterable {
     case vstack, hstack, grid, text, button, section, list, table, callout, metric, iconList, badge, progress, chart, form, control, navigationLink, timeline, image
   }
@@ -247,7 +247,7 @@ public struct UINode: Codable, Identifiable, Sendable {
 
 }
 
-public struct UIDocument: Codable, Sendable {
+public struct UIDocument: Codable, Sendable, Equatable {
   public let version: Int
   public let root: UINode
   public let floatingActions: [UINode]

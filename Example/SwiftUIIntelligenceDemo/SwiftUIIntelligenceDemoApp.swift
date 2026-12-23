@@ -26,6 +26,10 @@ import UIKit
           RecordEditingScreen()
         } else if ProcessInfo.processInfo.arguments.contains("--calculation-lifecycle") {
           CalculationLifecycleScreen()
+        } else if ProcessInfo.processInfo.arguments.contains("--image-allowlist") {
+          ImageAllowlistScreen()
+        } else if ProcessInfo.processInfo.arguments.contains("--icon-tints") {
+          IconTintScreen()
         } else if ProcessInfo.processInfo.arguments.contains("--expanded-case") {
           ExpandedScenarioScreen()
         } else if ProcessInfo.processInfo.arguments.contains("--sdk-demo") {
@@ -41,6 +45,7 @@ import UIKit
           ChatScreen()
         }
       }
+      .environment(\.iconTints, ExampleIconTints.palette)
       .preferredColorScheme(requestedAppearance)
       .modifier(AccessibilityTestOverride())
     }
@@ -52,6 +57,51 @@ import UIKit
     }
     return args[index + 1] == "light" ? .light : .dark
   }
+}
+
+/// Host allowlist demonstration with a fixed synthetic document. `--image-allowlist approved`
+/// approves one image host; any other value leaves the allowlist empty, so nothing is fetched.
+private struct ImageAllowlistScreen: View {
+  private let approved: Bool
+
+  init() {
+    let args = ProcessInfo.processInfo.arguments
+    approved = args.firstIndex(of: "--image-allowlist")
+      .map { args.indices.contains($0 + 1) && args[$0 + 1] == "approved" } ?? false
+  }
+
+  var body: some View {
+    NavigationStack {
+      SwiftUIIntelligenceView(data: Data(Self.documentJSON.utf8), actions: ActionRegistry([:]),
+        allowedImageHosts: approved ? ["images.unsplash.com"] : [])
+        .navigationTitle(approved ? "Approved host" : "Empty allowlist")
+    }
+  }
+
+  private static let documentJSON = #"{"version":1,"root":{"id":"root","type":"vstack","spacing":16,"children":[{"id":"intro","type":"text","text":"Approved: images.unsplash.com. Not approved: picsum.photos.","style":"body"},{"id":"1","type":"section","title":"Harbor House","spacing":12,"icon":"hotel","children":[{"id":"image-1","type":"image","url":"https://images.unsplash.com/photo-1501339847302-ac426a4a7cbb?auto=format&fit=crop&w=1200&q=80","alt":"Café terrace by the harbor","aspectRatio":2.0},{"id":"caption-1","type":"text","text":"images.unsplash.com · approved","style":"caption"}]},{"id":"2","type":"section","title":"Station Road","spacing":12,"icon":"hotel","children":[{"id":"image-2","type":"image","url":"https://picsum.photos/seed/station/600/400","alt":"Photo that was never requested","aspectRatio":2.0},{"id":"caption-2","type":"text","text":"picsum.photos · not approved","style":"caption"}]},{"id":"3","type":"section","title":"Market Street","spacing":12,"icon":"hotel","children":[{"id":"image-3","type":"image","url":"https://images.unsplash.com/photo-1554118811-1e0d58224f24?auto=format&fit=crop&w=1200&q=80","alt":"Bright café interior","aspectRatio":2.0},{"id":"caption-3","type":"text","text":"images.unsplash.com · approved","style":"caption"}]}]},"floatingActions":[]}"#
+}
+
+/// Host-declared icon tints with a fixed synthetic document. Left: the host palette; right: none.
+private struct IconTintScreen: View {
+  var body: some View {
+    NavigationStack {
+      HStack(alignment: .top, spacing: 12) {
+        VStack(alignment: .leading, spacing: 8) {
+          Text("Host palette").font(.headline)
+          SwiftUIIntelligenceView(data: Data(Self.documentJSON.utf8), actions: ActionRegistry([:]), embedded: true)
+        }
+        VStack(alignment: .leading, spacing: 8) {
+          Text("No tints").font(.headline)
+          SwiftUIIntelligenceView(data: Data(Self.documentJSON.utf8), actions: ActionRegistry([:]), embedded: true)
+            .environment(\.iconTints, [:])
+        }
+      }
+      .padding()
+      .navigationTitle("Icon tints")
+    }
+  }
+
+  private static let documentJSON = #"{"version":1,"root":{"id":"root","type":"vstack","spacing":12,"children":[{"id":"icons","type":"iconList","iconItems":[{"text":"food","icon":"food"},{"text":"money","icon":"money"},{"text":"time","icon":"time"},{"text":"sliders","icon":"sliders"},{"text":"checklist","icon":"checklist"},{"text":"tag","icon":"tag"},{"text":"hotel","icon":"hotel"}]}]},"floatingActions":[]}"#
 }
 
 /// Synthetic responses for the public wrapper's source/metadata regression only.

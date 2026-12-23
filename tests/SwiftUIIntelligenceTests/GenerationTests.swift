@@ -80,6 +80,18 @@ private actor ScriptedProvider: DocumentGenerationProvider {
   }
 }
 
+@Test func documentsCompareByValue() throws {
+  let first = try UIDocument.decode(Data(planJSON.utf8), registeredActions: [])
+  let second = try UIDocument.decode(Data(planJSON.utf8), registeredActions: [])
+  let other = try UIDocument.decode(Data(releaseJSON.utf8), registeredActions: [])
+  let withState = try UIDocument.decode(Data(#"{"version":1,"state":[{"id":"a","kind":"text","value":"x"}],"root":{"id":"root","type":"text","text":"T"}}"#.utf8), registeredActions: [])
+  let withoutState = try UIDocument.decode(Data(#"{"version":1,"root":{"id":"root","type":"text","text":"T"}}"#.utf8), registeredActions: [])
+  #expect(first == second)
+  #expect(first != other)
+  #expect(withState != withoutState)
+  #expect(first.root.children[1] == second.root.children[1])
+}
+
 @Test func genericDocumentNodesRoundTrip() throws {
   let document = try UIDocument.decode(Data(planJSON.utf8), registeredActions: [])
   #expect(document.root.children.map(\.type) == [.text, .section, .table, .callout])

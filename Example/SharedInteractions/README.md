@@ -37,6 +37,12 @@ Bind scalar inputs to declared state fields. Bind record inputs to declared sour
 For example, comparison measurements reference product row IDs; bill assignments reference item and person row IDs.
 Native generation authors target collections first, then guides reference fields with the exact authored IDs.
 The registry rejects unresolved references before the callback. It never matches display names or repairs IDs.
+A reference can name a `displayField`, a text field of the target input. The renderer then shows that value of the
+referenced row instead of the raw row ID and keeps the cell read-only. These examples declare `name`. The stored value stays the row ID.
+Each capability declares `layoutGuidance`: this module's own description of the slots it expects. The native provider
+appends it unchanged to its slot-planning and component instructions. The SDK has no per-capability slot plan and does not read the text.
+This module also owns the category colors: each `layoutGuidance` names the `cardColor` of its slots, and
+`ExampleIconTints.palette` maps icon keys to colors for the host's `.environment(\.iconTints, ...)`. The SDK infers neither.
 Optional `recordInputDescriptions` explains each host parameter's meaning. The provider passes this text unchanged to its collection call.
 The SDK does not interpret description keywords, choose a business page, or create rows from descriptions.
 The probe supplies `sourceInputValidation` through `ExampleAcceptance.validateSourceInput`.

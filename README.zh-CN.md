@@ -39,7 +39,7 @@ Package 与业务无关：没有天气、金融或任务模板。
   生成失败时保留上一份有效文档。
 - **严格契约。** 一份 Draft 2020-12 JSON Schema，加上解码时的同一组检查。检查覆盖未知字段、未知组件类型、
   动作白名单、唯一 ID、大小、深度和表格形状。
-- **原生渲染。** 18 种组件类型、语义化 SF Symbols 白名单，以及原生 Swift Charts。不生成 SwiftUI 代码。
+- **原生渲染。** 19 种组件类型、语义化 SF Symbols 白名单，以及原生 Swift Charts。不生成 SwiftUI 代码。
 - **类型化 state。** 原生控件编辑类型化的 `DocumentState`。与 Schema 兼容的用户编辑在重载和导航后保留。
 - **宿主动作。** 只有宿主注册了精确 ID，按钮才会调用宿主闭包。回调收到唯一事件 ID 和类型化 state 快照。
 - **三种 provider。** Apple 本机模型、已有 chatbot 管线，或宿主自有的 HTTPS 后端。所有 provider 都经过同一套最终校验。
@@ -127,6 +127,10 @@ await chat.send("添加一节，描述待完成的导出验证。")
   会话校验声明、引用和计算结果后才暴露 `previewComponents`。每次请求最多 32 个尝试、32 个进入校验的帧和 64 KiB；被拒绝的已进入校验帧也消耗预算。
   `DocumentPreviewView` 使用隔离状态和拒绝执行的动作，禁用控件与导航，保留滚动。预览组件列表不是最终容器树，不更新历史或版本。
   取消、超时、失败和最终接受均清除预览；旧回调不能恢复预览。
+- 普通 Apple 文档同样发送预览。每个标题、内容分组或流式根节点子项在其闭合字节到达后，作为完整组件发送。
+  `StreamingDocumentScanner` 只从累积字节中报告完整的 JSON 值，组件会等待它可能依赖的声明。预览始终只读。
+- `DocumentRepairProvider` 默认增加一轮修复（`repairRounds: 0–3`）。完整输出被校验拒绝后，会话把确切的拒绝信息交给 provider 修正。
+  被拒绝的字节不进入对话历史，修复后的输出经过同一套校验，修复调用失败时保留原始拒绝结果。不支持修复的 provider 仍只调用一次。
 
 每份文档保留一个 `DocumentState`。`load(document, preservingEdits: false)` 重置默认值。
 本地编辑不进入 prompt，也不进入 trace 日志。副作用、敏感数据、权限检查和幂等性由宿主负责。
@@ -167,7 +171,7 @@ SwiftUIIntelligenceView(document: document, actions: registry, embedded: true)
 
 权威列表是 `ComponentCatalog.components`（`UINode.Kind.allCases`）：
 `vstack`、`hstack`、`grid`、`text`、`button`、`section`、`list`、`table`、`callout`、`metric`、
-`iconList`、`badge`、`progress`、`chart`、`form`、`control`、`navigationLink`、`timeline`。
+`iconList`、`badge`、`progress`、`chart`、`form`、`control`、`navigationLink`、`timeline`、`image`。
 
 - **图表。** 支持多序列折线、面积、柱状、环形和雷达。最多 32 个点、4 个序列，每个序列标签唯一。
   环形使用单个非负序列，总和大于 0。雷达使用单个序列，3-8 个轴，取值 0 到 100。
@@ -176,9 +180,15 @@ SwiftUIIntelligenceView(document: document, actions: registry, embedded: true)
   控件声明类型化绑定。choice 控件带有选项。日期值为 ISO 8601 时刻。
 - **导航。** `navigationLink` 指向已存在的 section ID。`NavigationStack` 由宿主提供。
   一次原生生成请求限定为一条一级路由。
-- **图标。** `SymbolCatalog.keys` 提供 64 个语义键，覆盖信息与状态、任务与日历、人物、设备与安全、
+- **图标。** `SymbolCatalog.keys` 提供 88 个语义键，覆盖信息与状态、任务与日历、人物、设备与安全、
   商业、自然与天气。JSON 使用 `people` 或 `rain` 这类语义键，从不直接写任意 SF Symbol 名称。
   未知但格式合法的键渲染为 `questionmark.circle`。非法键或 URL 被拒绝。
+- **图标着色。** 图标默认使用主色；宿主可用 `.environment(\.iconTints, ["food": .green])` 按精确图标键
+  声明着色。SDK 不会从图标名推断颜色。
+- **图片。** `image` 带受限的 `url`、`alt` 和 `aspectRatio`。只有 URL 的 host 在宿主的
+  `allowedImageHosts` 白名单中（精确匹配、忽略大小写、http 或 https）时才会请求；白名单为空时显示占位且不发起请求，
+  跳出白名单的重定向会被拒绝，预览不加载图片。`SwiftUIIntelligenceView`、`GeneratedDocumentView` 和
+  `OnDeviceGeneratedView` 都接受该白名单，默认值为空。
 
 示例文档：
 
@@ -220,6 +230,7 @@ let chat = DocumentChatSession(provider: provider, registeredActions: ["acknowle
 它使用 `URLSession` 与临时配置，发送 Bearer 头，最多读取 64 KiB。端点必须使用 HTTPS；
 唯一的例外是本机回环 HTTP，用于本地模型服务。OpenAI 兼容端点无法表达 guided-generation schema，
 因此该 provider 把 instructions 和 schema 文本放入 system 消息。返回结果经过与其他 provider 相同的严格校验。
+校验拒绝某次回复后，会话会让端点修正一次：修复调用重复原请求，并附上被拒绝的输出（不超过 32 KiB 时）和校验信息。
 
 示例首选 Apple 生成，没有配置或调用第三方服务。不要把模型密钥放入客户端或源码。
 
@@ -314,6 +325,10 @@ inputNumberConstraints: ["count": .init(minimum: 1, maximum: 10_000, integer: tr
 可选的 `recordInputDescriptions` 为原生集合生成提供宿主编写的参数用途说明。
 键必须对应已声明的输入，说明不得为空，且每项最多 500 个 Unicode 标量。
 provider 原样传递说明，不把它们解释为页面模板或计算映射。
+可选的 `layoutGuidance` 是宿主编写的该能力布局指引，1–2000 个 Unicode 标量。
+原生 provider 把它原样附加到槽位规划和组件指令中；SDK 不读取其内容，它不能覆盖契约，也不提供事实。SDK 不包含按能力区分的槽位方案。
+`recordReferences` 条目可声明 `displayField`，即目标输入的一个文本字段。引用字段的单元格随后显示被引用行的该字段值而不是原始行 ID，并保持只读；
+存储值仍是行 ID。未声明 `displayField` 时显示 ID。
 `DocumentGenerationRequest` 与 `DocumentChatSession` 可选的 `sourceInputValidation` 回调接收能力 ID、输入参数名和集合。
 原生引用阶段在集合成为依赖目标前调用它；最终验收会再次检查已绑定的源输入，其他 provider 也不能绕过该检查。
 回调可能重复运行，必须是无副作用的纯验证。跨输入规则仍需完整源数据和最终验证；库不修复被拒绝的集合。
@@ -332,6 +347,7 @@ provider 原样传递说明，不把它们解释为页面模板或计算映射�
 端到端验收尚未完成。最小 Apple 数值计算已保留输入 2 并计算输出 4；完整备餐仍超出上下文。
 结构测试和合成原生交互不代表实时模型的完整性或泛化能力。
 独立的已校验只读组件预览已接通，不能与累积 JSON 快照混用。
+不含计算的普通文档在分组路径和直接路径上同样发送预览；该接线目前只有扫描器与发射器测试覆盖，本轮没有实时 Apple 运行。
 合成 iPhone／iPad 测试验证了交互禁用、多组件滚动、取消／失败后的旧状态保留，以及仅最终接受后启用交互；最小真实 Apple 请求已发出预览事件。
 渐进机制已通过文档所述的合成原生测试和最小实时范围验收。三个完整实时示例和未预设输入泛化仍未完成。
 
@@ -339,7 +355,7 @@ provider 原样传递说明，不把它们解释为页面模板或计算映射�
 
 - 不支持 OpenUI Lang、生成 Swift、动态代码执行，或按业务关键词路由。
 - 不支持任意 SwiftUI API、表达式、selector、反射、路径、URL 动作或自定义绘图。
-- 不支持图片、`AsyncImage`、地图、媒体、文件访问、日历、通讯录、通知或支付。
+- 不支持任意图片资源、地图、媒体、文件访问、日历、通讯录、通知或支付。生成的图片 URL 只从白名单 host 加载。
 - 不生成权限请求、云资源或 entitlement。
 - 没有后台任务、数据库或持久化私人聊天。
 - SDK 不含业务规则。宿主需要时自行提供领域校验。

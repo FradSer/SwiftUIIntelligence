@@ -2,10 +2,12 @@ import Foundation
 import SwiftUIIntelligence
 
 /// Correlates projection references with declared schemas. The model still selects the collection and fields.
+///
+/// Candidate collections are ordered by ID. The slot's purpose is never read here: the model
+/// chooses from the catalog it was shown, and the host's own layout guidance stays host text.
 enum NativeCorrelatedComponentSchema {
   static func correlate(componentSchema: Data, declarationsData: Data,
-    selectedSignatures: [CalculationRegistry.Signature], kind: UINode.Kind, projected: Bool,
-    purpose: String? = nil) throws -> Data {
+    selectedSignatures: [CalculationRegistry.Signature], kind: UINode.Kind, projected: Bool) throws -> Data {
     guard projected else { return componentSchema }
     guard [.list, .table, .chart, .timeline].contains(kind) else {
       throw UIError("Record correlation requires a projected list, table, chart, or timeline.")
@@ -30,29 +32,6 @@ enum NativeCorrelatedComponentSchema {
       }
     }
     for collection in collections { try collection.schema.validate([]) }
-    let prefersEditable: Bool = {
-      guard let purpose else { return false }
-      let lower = purpose.lowercased()
-      return lower.contains("edit") || lower.contains("condition") || lower.contains("select") || lower.contains("input") || lower.contains("toggle") || lower.contains("choice") || lower.contains("assign") || lower.contains("matrix") || lower.contains("participat")
-    }()
-    func matchScore(_ collection: Collection) -> Int {
-      guard let purpose = purpose?.lowercased() else { return 0 }
-      var score = 0
-      if let role = collection.role?.lowercased() {
-        if purpose.contains(role) { score += 100 }
-        if role == "items" && (purpose.contains("item") || purpose.contains("amount") || purpose.contains("food") || purpose.contains("dish")) { score += 100 }
-        if role == "assignments" && (purpose.contains("assign") || purpose.contains("participat") || purpose.contains("toggle") || purpose.contains("exclud") || purpose.contains("includ")) { score += 100 }
-        if role == "shares" && (purpose.contains("share") || purpose.contains("split")) { score += 100 }
-        if role == "breakdown" && (purpose.contains("breakdown") || purpose.contains("personal") || purpose.contains("total") || purpose.contains("fee")) { score += 100 }
-        if role == "shopping" && (purpose.contains("shop") || purpose.contains("ingredient")) { score += 50 }
-        if role == "schedule" && (purpose.contains("schedul") || purpose.contains("time") || purpose.contains("step")) { score += 50 }
-        if role == "matches" && (purpose.contains("match") || purpose.contains("result") || purpose.contains("filter")) { score += 50 }
-        if role == "measurements" && (purpose.contains("measur") || purpose.contains("point") || purpose.contains("chart")) { score += 50 }
-        if role == "conditions" && (purpose.contains("condit") || purpose.contains("bound") || purpose.contains("limit")) { score += 50 }
-        if role == "products" && (purpose.contains("product") || purpose.contains("select")) { score += 50 }
-      }
-      return score
-    }
     let eligible = collections.filter { collection in
       switch kind {
       case .list, .timeline: return collection.schema.fields.values.contains(.text)
@@ -62,21 +41,7 @@ enum NativeCorrelatedComponentSchema {
         return textCount >= 1 && numberCount >= 1 && (textCount >= 2 || numberCount == 1)
       default: return true
       }
-    }.sorted { lhs, rhs in
-      let scoreL = matchScore(lhs)
-      let scoreR = matchScore(rhs)
-      if scoreL != scoreR {
-        return scoreL > scoreR
-      }
-      if lhs.editable != rhs.editable {
-        if prefersEditable {
-          return lhs.editable && !rhs.editable
-        } else {
-          return !lhs.editable && rhs.editable
-        }
-      }
-      return lhs.id < rhs.id
-    }
+    }.sorted { $0.id < $1.id }
     guard !eligible.isEmpty else { throw UIError("No declared collection supports this record projection.") }
     guard var root = try JSONSerialization.jsonObject(with: componentSchema) as? [String: Any],
       root["$ref"] as? String == "#/$defs/\(kind.rawValue)",
@@ -86,7 +51,7 @@ enum NativeCorrelatedComponentSchema {
     }
     let branches = try leaves(definition)
     definitions[kind.rawValue] = ["anyOf": try branches.flatMap { branch in
-      try eligible.map { try correlate(branch, collection: $0, kind: kind, selectedSignatures: selectedSignatures, prefersEditable: prefersEditable) }
+      try eligible.map { try correlate(branch, collection: $0, kind: kind, selectedSignatures: selectedSignatures) }
     }]
     root["$defs"] = definitions
     // Reuse extraction to retain the complete existing reference closure, including static fallback grammar.
@@ -121,7 +86,7 @@ enum NativeCorrelatedComponentSchema {
   }
 
   private static func correlate(_ branch: [String: Any], collection: Collection,
-    kind: UINode.Kind, selectedSignatures: [CalculationRegistry.Signature] = [], prefersEditable: Bool = false) throws -> [String: Any] {
+    kind: UINode.Kind, selectedSignatures: [CalculationRegistry.Signature] = []) throws -> [String: Any] {
     guard var fields = branch["properties"] as? [String: [String: Any]],
       fields["type"]?["enum"] as? [String] == [kind.rawValue],
       var source = fields["recordSource"], var projection = fields["recordFields"],
@@ -129,26 +94,9 @@ enum NativeCorrelatedComponentSchema {
       throw UIError("Record correlation requires the requested kind and projection properties.")
     }
     let textOnly = kind == .list || kind == .timeline
-    let names: [String] = {
-      let filtered = collection.schema.fields.filter { !textOnly || $0.value == .text }.keys
-      if kind == .timeline {
-        return filtered.sorted { a, b in
-          let priority = ["start": 0, "title": 1, "end": 2, "time": 0, "detail": 2]
-          let pa = priority[a] ?? 10
-          let pb = priority[b] ?? 10
-          return pa == pb ? a < b : pa < pb
-        }
-      }
-      if kind == .chart && collection.schema.fields.values.filter({ $0 == .text }).count >= 2 {
-        return filtered.sorted { a, b in
-          let priority = ["name": 0, "value": 1, "field": 2]
-          let pa = priority[a] ?? 10
-          let pb = priority[b] ?? 10
-          return pa == pb ? a < b : pa < pb
-        }
-      }
-      return filtered.sorted()
-    }()
+    // Field order is the model's choice. Names are listed in sorted order and the description
+    // states the semantic position each field must take.
+    let names = collection.schema.fields.filter { !textOnly || $0.value == .text }.keys.sorted()
     source["enum"] = [collection.id]
     if let role = collection.role {
       source["description"] = "Record collection ID for \(role). Select '\(collection.id)' for \(role)."
@@ -161,12 +109,9 @@ enum NativeCorrelatedComponentSchema {
     if kind == .chart {
       let textNames = collection.schema.fields.filter { $0.value == .text }.keys.sorted()
       let numberNames = collection.schema.fields.filter { $0.value == .number }.keys.sorted()
-      let labelEx = textNames.contains("name") ? "'name'" : "'\(textNames.first ?? "label")'"
-      let valEx = numberNames.contains("value") ? "'value'" : "'\(numberNames.first ?? "value")'"
-      let seriesEx = textNames.contains("field") ? "'field'" : "'\(textNames.last ?? "series")'"
-      projection["description"] = "Exact three record fields in canonical order: first the text label field \(labelEx), second the numeric value field \(valEx), third the text series field \(seriesEx). Must be in exact [\(labelEx), \(valEx), \(seriesEx)] order."
+      projection["description"] = "Exact three record fields in this order: first a text field used as the label (text fields: \(textNames.joined(separator: ", "))), second the numeric value field (number fields: \(numberNames.joined(separator: ", "))), third a text field used as the series."
     } else if kind == .timeline {
-      projection["description"] = "Exact three record fields in canonical order: first the start time field, second the title field, third the end/detail field (e.g. ['start', 'title', 'end']). Must be in exact ['start', 'title', 'end'] order."
+      projection["description"] = "Exact three record fields in this order: first the text field used as the time, second the text field used as the title, third the text field used as the detail or end time (text fields: \(names.joined(separator: ", ")))."
     } else if kind == .table {
       let maxCols = min(names.count, 6)
       if var columns = fields["columns"] {
@@ -184,11 +129,7 @@ enum NativeCorrelatedComponentSchema {
       }
       projection["minItems"] = maxCols
       projection["maxItems"] = maxCols
-      if collection.role == "measurements" {
-        projection["description"] = "Fields to display. For measurements table, select ['name', 'field', 'value']."
-      } else {
-        projection["description"] = "The record fields to display, exactly one field per column header in columns."
-      }
+      projection["description"] = "The record fields to display, exactly one field per column header in columns."
     }
     fields["recordFields"] = projection
     var required = Set(branch["required"] as? [String] ?? [])
@@ -199,19 +140,19 @@ enum NativeCorrelatedComponentSchema {
       }
       var titleObj = fields["title"]!
       titleObj["description"] = kind == .chart
-        ? "Descriptive chart title including units: 'Price (USD) and Weight (g) Comparison'."
-        : "Human-readable descriptive title for this card (e.g. 'Product Selection', 'Condition Limits', 'Shopping List')."
+        ? "Descriptive chart title. Include the unit of every numeric series."
+        : "Human-readable descriptive title for this card."
       fields["title"] = titleObj
       required.insert("title")
       if fields["icon"] == nil {
         fields["icon"] = ["type": "string", "minLength": 1, "maxLength": 80]
       }
       var iconObj = fields["icon"]!
-      iconObj["description"] = "Semantic SF Symbol icon key (e.g. 'checklist', 'slider.horizontal.3', 'cart')."
+      iconObj["description"] = "Semantic icon key from the catalog."
       fields["icon"] = iconObj
     }
     if var cardColor = fields["cardColor"] {
-      cardColor["description"] = "Semantic card color matching the role: 'orange' for conditions/limits, 'blue' for products/selection/items, 'green' for shopping/breakdown/totals, 'purple' for schedule/timeline/shares/measurements, or 'neutral'."
+      cardColor["description"] = "Semantic card color for an explicit category or state; omit it when there is none."
       fields["cardColor"] = cardColor
     }
     var refFieldsForInput = Set<String>()
@@ -222,15 +163,13 @@ enum NativeCorrelatedComponentSchema {
         }
       }
     }
+    // Source collections can expose editable fields, except the fields that carry row references.
     if collection.editable, kind == .table, var editable = fields["editableFields"],
       var editableItems = editable["items"] as? [String: Any] {
       let allowedEditable = collection.schema.fields.keys.filter { !refFieldsForInput.contains($0) }.sorted()
       editableItems["enum"] = allowedEditable
       editable["items"] = editableItems
       fields["editableFields"] = editable
-      if prefersEditable {
-        required.insert("editableFields")
-      }
     } else {
       fields.removeValue(forKey: "editableFields")
       required.remove("editableFields")

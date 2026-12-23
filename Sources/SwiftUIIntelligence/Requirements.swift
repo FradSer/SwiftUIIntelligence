@@ -52,8 +52,21 @@ public struct DocumentRequirements: Sendable {
     let kinds = stateKinds.isEmpty ? "all schema state kinds" : stateKinds.map(\.rawValue).sorted().joined(separator: ", ")
     return "\nAllowed state kinds: \(kinds)." + (stateCount.map { " Declare exactly \($0) state fields." } ?? "")
   }
+  /// Lists only the constraints the host actually set. An empty list would read as a
+  /// requirement to the model and spend tokens on every request.
   var instructions: String {
-    "\nRequired node kinds: \(components.union(projectedComponents).map(\.rawValue).sorted()). Required record-backed kinds: \(projectedComponents.map(\.rawValue).sorted()). Required control types: \(controls.map(\.rawValue).sorted()). Allowed state kinds: \(stateKinds.isEmpty ? "all schema state kinds" : stateKinds.map(\.rawValue).sorted().joined(separator: ", ")). Exact complete strings to preserve in a displayed field, event or state value: \(exactText)."
+    var parts: [String] = []
+    let kinds = components.union(projectedComponents).map(\.rawValue).sorted()
+    if !kinds.isEmpty { parts.append("Required node kinds: \(kinds).") }
+    if !projectedComponents.isEmpty {
+      parts.append("Required record-backed kinds: \(projectedComponents.map(\.rawValue).sorted()).")
+    }
+    if !controls.isEmpty { parts.append("Required control types: \(controls.map(\.rawValue).sorted()).") }
+    parts.append("Allowed state kinds: \(stateKinds.isEmpty ? "all schema state kinds" : stateKinds.map(\.rawValue).sorted().joined(separator: ", ")).")
+    if !exactText.isEmpty {
+      parts.append("Exact complete strings to preserve in a displayed field, event or state value: \(exactText).")
+    }
+    return "\n" + parts.joined(separator: " ")
   }
 }
 

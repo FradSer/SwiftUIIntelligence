@@ -1,6 +1,6 @@
 import Foundation
 
-public struct RecordCollection: Codable, Sendable {
+public struct RecordCollection: Codable, Sendable, Equatable {
   public let id: String
   public let schema: RecordSchema
   public let rows: [RecordRow]

@@ -2,13 +2,14 @@ import Charts
 import SwiftUI
 
 struct SymbolText: View {
+  @Environment(\.iconTints) private var iconTints
   let text: String
   let icon: String?
   var tint: Color? = nil
   var body: some View {
     HStack(alignment: .center, spacing: 10) {
       if let icon {
-        let symColor = tint ?? Self.accentColor(for: icon) ?? .primary
+        let symColor = tint ?? iconTints[icon]?.swiftUIColor ?? .primary
         Image(systemName: SymbolCatalog.systemName(for: icon))
           .font(.subheadline.weight(.semibold))
           .foregroundStyle(symColor)
@@ -19,22 +20,18 @@ struct SymbolText: View {
       Text(text).fixedSize(horizontal: false, vertical: true)
     }
   }
+}
 
-  private static func accentColor(for key: String) -> Color? {
-    let lower = key.lowercased()
-    if lower.contains("food") || lower.contains("meal") || lower.contains("cart") || lower.contains("money") || lower.contains("receipt") {
-      return .green
-    }
-    if lower.contains("slider") || lower.contains("tune") || lower.contains("filter") || lower.contains("temp") {
-      return .orange
-    }
-    if lower.contains("check") || lower.contains("list") || lower.contains("water") || lower.contains("drop") {
-      return .blue
-    }
-    if lower.contains("time") || lower.contains("calendar") || lower.contains("schedule") || lower.contains("tag") || lower.contains("ruler") || lower.contains("scale") {
-      return .purple
-    }
-    return nil
+private struct IconTintsKey: EnvironmentKey {
+  static let defaultValue: [String: CardColor] = [:]
+}
+
+extension EnvironmentValues {
+  /// Host-declared icon tints, keyed by the exact icon key. Undeclared icons render in the primary
+  /// color; the SDK never infers a tint from an icon name.
+  public var iconTints: [String: CardColor] {
+    get { self[IconTintsKey.self] }
+    set { self[IconTintsKey.self] = newValue }
   }
 }
 
