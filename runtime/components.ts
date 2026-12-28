@@ -62,7 +62,16 @@ function controlled(
     hold?.(next);
     if (change) handle(props.element.props, () => change(told(next)));
   };
-  if (props.flag("required") && (!value || (Array.isArray(value) && !value.length))) around.missing++;
+  if (
+    props.flag("required") &&
+    (value === undefined ||
+      value === null ||
+      value === "" ||
+      value === false ||
+      (typeof value === "number" && Number.isNaN(value)) ||
+      (Array.isArray(value) && !value.length))
+  )
+    around.missing++;
   refer(props.get("ref"), {
     checked: value,
     get value() {
@@ -1361,7 +1370,14 @@ const date: Draw = (props, path, page) => {
       : {
           change(next) {
             const text = plainText(next);
-            if (pattern.test(text)) set(isDate ? new Date(has === "date" ? `${text}T00:00` : text) : text);
+            if (!pattern.test(text)) return;
+            if (!isDate) return set(text);
+            if (has === "time") {
+              const day = Number.isNaN(value.getTime()) ? localDate(new Date()) : localDate(value);
+              set(new Date(`${day}T${text}`));
+            } else {
+              set(new Date(has === "date" ? `${text}T00:00` : text));
+            }
           },
         },
   );

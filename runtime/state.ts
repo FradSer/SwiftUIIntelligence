@@ -315,7 +315,7 @@ export function useEffect(run: Effect, needs?: Needs, name?: string) {
   waiting.push({ cell, run });
 }
 
-export const useId = (name?: string) => `${current?.id}${name}`;
+export const useId = (name?: string) => find("id", name)[1];
 
 /** The values that a person or the program changed, as JSON for the next time. */
 export const saved = () =>

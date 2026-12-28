@@ -467,3 +467,64 @@ test("eval.ts --input honors optional expectInterface and rejects mismatches", (
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("runtime persists timer state, preserves Date on time edits, allows required 0, and makes useId unique", async () => {
+  // 1. Timer-driven state changes emit saved state.
+  const timerReply = `<script>
+const [n, setN] = useState(0);
+const [armed, setArmed] = useState(false);
+useEffect(() => {
+  if (!armed) return;
+  const id = setTimeout(() => setN(2), 0);
+  return () => clearTimeout(id);
+}, [armed]);
+</script>
+<button onClick={() => { setN(1); setArmed(true); }}>Go</button>
+<stat label="N" value={n} />`;
+  const timerDevice = new Device().open(compile(timerReply).program ?? "");
+  timerDevice.press("Go");
+  assert.equal(timerDevice.state.n, 1);
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  timerDevice.wake();
+  assert.equal(timerDevice.text, "- N: 2");
+  assert.equal(timerDevice.state.n, 2);
+
+  // 2. Time-only control backed by a Date keeps the calendar date.
+  const dateReply = `<script>
+const [when, setWhen] = useState(new Date(2026, 4, 10, 14, 20));
+</script>
+<input type="time" label="Meeting" value={when} onChange={setWhen} />
+<stat label="Date" value={Number.isNaN(when.getTime()) ? "invalid" : \`\${when.getFullYear()}-\${when.getMonth() + 1}-\${when.getDate()} \${when.getHours()}:\${when.getMinutes()}\`} />`;
+  const dateDevice = new Device().open(compile(dateReply).program ?? "");
+  dateDevice.act(dateDevice.find("date")[0], "change", "09:30");
+  assert.deepEqual(dateDevice.failures, []);
+  assert.match(dateDevice.text, /- Date: 2026-5-10 9:30$/);
+
+  // 3. Required numeric input accepts 0 as a valid value.
+  const formReply = `<script>
+const [count, setCount] = useState(0);
+const [submitted, setSubmitted] = useState(-1);
+</script>
+<form onSubmit={() => setSubmitted(count)}>
+  <input type="number" required label="Count" value={count} onChange={setCount} />
+  <button type="submit">Send</button>
+</form>
+<stat label="Sent" value={submitted} />`;
+  const formDevice = new Device().open(compile(formReply).program ?? "");
+  assert.equal(formDevice.find("button", "Send")[1].isDisabled, undefined);
+  formDevice.press("Send");
+  assert.match(formDevice.text, /- Sent: 0$/);
+
+  // 4. Multiple useId() calls in one component produce distinct stable identifiers.
+  const idReply = `<script>
+function Pair() {
+  const a = useId();
+  const b = useId();
+  return <stat label={a === b ? "same" : "distinct"} value={\`\${a}|\${b}\`} />;
+}
+</script>
+<Pair />`;
+  const idDevice = new Device().open(compile(idReply).program ?? "");
+  assert.deepEqual(idDevice.failures, []);
+  assert.match(idDevice.text, /- distinct: /);
+});

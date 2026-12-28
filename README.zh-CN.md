@@ -191,7 +191,7 @@ npm run eval
 
 脚本检查 `runtime.json`、`guide.txt` 和 `demos.json` 是否为最新，并运行：
 
-- 95 个 Node 测试，覆盖编译器（含 TypeScript 语法擦除、Recharts/React 外壳与 `<timeline>`/`<steps>`/`<statcard>` 别名、长脚本流式前瞻与 `createStreamCompiler`）、运行时、图表参考线/直方图、富单元格表格、SVG `clipPath`/`use`/阴影、已保存状态、沙箱、QuickJS 服务端引擎与 28 条泛化语料；
+- 96 个 Node 测试，覆盖编译器（含 TypeScript 语法擦除、Recharts/React 外壳与 `<timeline>`/`<steps>`/`<statcard>` 别名、长脚本流式前瞻与 `createStreamCompiler`）、运行时、图表参考线/直方图、富单元格表格、SVG `clipPath`/`use`/阴影、已保存状态、沙箱、QuickJS 服务端引擎与 28 条泛化语料；
 - 31 个 Swift Testing 测试（6 个套件），覆盖 `InterfaceDocument`、`InterfaceSession`（含 `contextSummary` 与看门狗恢复）、`InterfaceNode` 扩展、行、音调和 `InterfaceGuide`；
 - 109 条编译回复、828 个回放的用户事件和 44 个不会终止的程序，在 JavaScriptCore 中逐部件、逐行与 Node/QuickJS 录制结果比较。
 

@@ -340,7 +340,12 @@ export const runtime = {
     isChanged = true;
   }),
   /** Timers whose moment has come. */
-  wake: hosted(() => attempt(shares.timer, () => runDue(note))),
+  wake: hosted(() =>
+    attempt(shares.timer, () => {
+      runDue(note);
+      if (state.isBehind()) isChanged = true;
+    }),
+  ),
   /** Whether something changed since the last look. */
   isBehind: () => isWaiting || state.isBehind(),
   /** Everything that is different since the last look, as JSON. */

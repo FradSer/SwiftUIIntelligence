@@ -189,7 +189,7 @@ npm run eval
 
 The script checks that `runtime.json`, `guide.txt` and `demos.json` are current, runs:
 
-- 95 Node tests for the compiler (including TypeScript erasure, Recharts/React wrapper & `<timeline>`/`<steps>`/`<statcard>` aliases, streaming lookahead and `createStreamCompiler`), runtime, chart guides/histogram, rich tables, SVG clip/use/shadow, saved state, sandbox, QuickJS server engine and the 28-case generalization corpus;
+- 96 Node tests for the compiler (including TypeScript erasure, Recharts/React wrapper & `<timeline>`/`<steps>`/`<statcard>` aliases, streaming lookahead and `createStreamCompiler`), runtime, chart guides/histogram, rich tables, SVG clip/use/shadow, saved state, sandbox, QuickJS server engine and the 28-case generalization corpus;
 - 31 Swift Testing tests across 6 suites for `InterfaceDocument`, `InterfaceSession` (including `contextSummary` and watchdog recovery), `InterfaceNode` extensions, lines, tones and `InterfaceGuide`;
 - 109 compiled replies with 828 replayed person events and 44 nonterminating programs in JavaScriptCore, compared part by part and reading by reading with the Node/QuickJS recording.
 
