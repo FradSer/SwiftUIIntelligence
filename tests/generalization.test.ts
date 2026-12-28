@@ -281,15 +281,28 @@ const ratio = a / b + c / d;
 const numRatio = 10 / 2 + 6 / 3;
 const unit = "km/h";
 class Counter {
-  count: number = 5
-  label?: string = "hi"
+  count: number
+  label: string = "ok"
+  opt?
+  public pubOpt?
   public readonly tag: string = "v1"
+  public readonly?: boolean = true
+  public get?: string = "g"
+  set: boolean = true
+  async: boolean = false
+  a = 1 as number
+  b: number = 2
+  re = /^[a-z]+$/i
   private static total: number = 9
   public static readonly factor: number = 2
   clamp = (v: number) => v > 0 ?
     v : 0
+  constructor(n: number) { this.count = n }
 }
-const counter = new Counter();
+const raw: unknown = 1
+type Mode = "a" | "b"
+const mode: Mode = "a"
+const counter = new Counter(5);
 const x: number = 3.6;
 </script>
 
@@ -303,9 +316,16 @@ const x: number = 3.6;
 | Count | {counter.count} |
 | Label | {counter.label} |
 | Tag | {counter.tag} |
+| RO | {String(counter.readonly)} |
+| Get | {counter.get} |
+| Set | {String(counter.set)} |
+| Async | {String(counter.async)} |
+| AB | {counter.a + counter.b} |
 | Total | {Counter.total} |
 | Factor | {Counter.factor} |
 | Clamp | {counter.clamp(5)} |
+| Regex | {String(counter.re.test("abc"))} |
+| Mode | {mode} |
 | Rounded | {Math.round(x as number)} |`;
 
   const { program } = compile(reply);
@@ -318,11 +338,18 @@ const x: number = 3.6;
   assert.match(device.text, /\| Num \| 7 \|/);
   assert.match(device.text, /\| Unit \| km\/h \|/);
   assert.match(device.text, /\| Count \| 5 \|/);
-  assert.match(device.text, /\| Label \| hi \|/);
+  assert.match(device.text, /\| Label \| ok \|/);
   assert.match(device.text, /\| Tag \| v1 \|/);
+  assert.match(device.text, /\| RO \| true \|/);
+  assert.match(device.text, /\| Get \| g \|/);
+  assert.match(device.text, /\| Set \| true \|/);
+  assert.match(device.text, /\| Async \| false \|/);
+  assert.match(device.text, /\| AB \| 3 \|/);
   assert.match(device.text, /\| Total \| 9 \|/);
   assert.match(device.text, /\| Factor \| 2 \|/);
   assert.match(device.text, /\| Clamp \| 5 \|/);
+  assert.match(device.text, /\| Regex \| true \|/);
+  assert.match(device.text, /\| Mode \| a \|/);
   assert.match(device.text, /\| Rounded \| 4 \|/);
 });
 

@@ -156,6 +156,7 @@ function skipType(source: string, at: number, stop: ReadonlySet<string>, allowAr
   let brace = 0;
   let angle = 0;
   let cursor = skipTrivia(source, at);
+  let tokenEnd = cursor;
   let lastWord = "";
   let lineStart = false;
   while (cursor < source.length) {
@@ -182,6 +183,7 @@ function skipType(source: string, at: number, stop: ReadonlySet<string>, allowAr
     }
     if (ch === "'" || ch === '"' || ch === "`") {
       cursor = skipString(source, cursor);
+      tokenEnd = cursor;
       lastWord = "literal";
       lineStart = false;
       continue;
@@ -195,8 +197,9 @@ function skipType(source: string, at: number, stop: ReadonlySet<string>, allowAr
       }
       if (lineStart && lastWord && !/^[|&?:,(\[<{]$/.test(lastWord)) {
         // ASI boundary when the next line starts a new value/statement (not `| Foo` or `& Bar`).
+        // Return `tokenEnd` so the caller leaves `\n` ahead of its main loop.
         if (ch !== "|" && ch !== "&" && ch !== "?" && ch !== ":" && ch !== "." && ch !== "[" && ch !== "<") {
-          return cursor;
+          return tokenEnd;
         }
       }
     }
@@ -218,6 +221,7 @@ function skipType(source: string, at: number, stop: ReadonlySet<string>, allowAr
       lastWord = ch;
       cursor++;
     }
+    tokenEnd = cursor;
     lineStart = false;
   }
   return cursor;
@@ -354,13 +358,12 @@ export function stripTypeScript(source: string): string {
     const triviaEnd = skipTrivia(source, cursor);
     if (triviaEnd > cursor) {
       if (source.slice(cursor, triviaEnd).includes("\n")) {
-        const canStartMember =
-          classBraceDepths.at(-1) === braceDepth &&
+        const canEndStmt =
           parenDepth === 0 &&
           bracketDepth === 0 &&
-          !/[=?:+\-*/%&|^,!~<.([]/.test(prevChar) &&
-          !(prevChar === ">" && source[cursor - 2] === "=");
-        if (/[;{}]/.test(prevChar) || prevChar === "" || canStartMember) atStatementStart = true;
+          (prevToken === "regex" ||
+            (!/[=?:+\-*/%&|^,!~<.([]/.test(prevChar) && prevToken !== "arrow"));
+        if (/[;{}]/.test(prevChar) || prevChar === "" || canEndStmt) atStatementStart = true;
       }
       cursor = triviaEnd;
       continue;
@@ -521,51 +524,22 @@ export function stripTypeScript(source: string): string {
       if (classBraceDepths.length > 0 && classBraceDepths.at(-1) === braceDepth && atStatementStart) {
         if (typeModifiers.has(word)) {
           const next = skipTrivia(source, wordEnd);
-          const field = readIdent(source, next);
-          if (field) {
+          if (readIdent(source, next)) {
+            // Blank the modifier and keep `atStatementStart = true` so stacked modifiers and field types use one path.
             spans.push([cursor, next]);
-            const afterField = skipTrivia(source, field.end);
-            const isStacked =
-              source[afterField] !== ":" &&
-              (typeModifiers.has(field.word) ||
-                field.word === "static" ||
-                field.word === "async" ||
-                field.word === "get" ||
-                field.word === "set");
-            if (isStacked) {
-              cursor = next;
-              prevToken = word;
-              prevChar = " ";
-              // Keep atStatementStart = true so chained modifiers and `: Type` are processed next.
-              continue;
-            }
-            let fieldAfter = afterField;
-            if (
-              (source[fieldAfter] === "?" || source[fieldAfter] === "!") &&
-              source[fieldAfter + 1] !== "." &&
-              source[fieldAfter + 1] !== "="
-            ) {
-              spans.push([fieldAfter, fieldAfter + 1]);
-              fieldAfter = skipTrivia(source, fieldAfter + 1);
-            }
-            if (source[fieldAfter] === ":") {
-              const typeEnd = skipType(source, fieldAfter + 1, new Set(["=", ";", "}"]), false);
-              spans.push([fieldAfter, typeEnd]);
-              cursor = typeEnd;
-            } else {
-              cursor = next;
-            }
-            atStatementStart = false;
+            cursor = next;
             prevToken = word;
             prevChar = " ";
             continue;
           }
-        } else if (word === "static") {
+        }
+        if (word === "static") {
           prevToken = word;
           prevChar = "c";
           cursor = wordEnd;
           continue;
-        } else if (word !== "get" && word !== "set" && word !== "async" && word !== "constructor") {
+        }
+        if (word !== "constructor") {
           let fieldAfter = skipTrivia(source, wordEnd);
           let optAt: number | undefined;
           if (
@@ -576,6 +550,7 @@ export function stripTypeScript(source: string): string {
             optAt = fieldAfter;
             fieldAfter = skipTrivia(source, fieldAfter + 1);
           }
+          const isAccessorKeyword = word === "get" || word === "set" || word === "async";
           if (source[fieldAfter] === ":") {
             if (optAt !== undefined) spans.push([optAt, optAt + 1]);
             const typeEnd = skipType(source, fieldAfter + 1, new Set(["=", ";", "}"]), false);
@@ -588,16 +563,18 @@ export function stripTypeScript(source: string): string {
           }
           if (
             optAt !== undefined &&
-            (source[fieldAfter] === "=" ||
+            (!isAccessorKeyword || source[fieldAfter] === "=" || source[fieldAfter] === ";" || source[fieldAfter] === "}" || source.slice(optAt + 1, fieldAfter).includes("\n")) &&
+            (fieldAfter >= source.length ||
+              source.slice(optAt + 1, fieldAfter).includes("\n") ||
+              source[fieldAfter] === "=" ||
               source[fieldAfter] === ";" ||
-              source[fieldAfter] === "}" ||
-              source[fieldAfter] === "\n")
+              source[fieldAfter] === "}")
           ) {
             spans.push([optAt, optAt + 1]);
-            cursor = fieldAfter;
+            cursor = optAt + 1;
             atStatementStart = false;
             prevToken = word;
-            prevChar = " ";
+            prevChar = word[word.length - 1] ?? " ";
             continue;
           }
         }
@@ -739,6 +716,14 @@ export function stripTypeScript(source: string): string {
         cursor++;
         continue;
       }
+    }
+
+    if (ch === "=" && source[cursor + 1] === ">") {
+      prevToken = "arrow";
+      prevChar = ">";
+      atStatementStart = false;
+      cursor += 2;
+      continue;
     }
 
     if (ch === "(") parenDepth++;
