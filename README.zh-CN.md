@@ -177,7 +177,7 @@ npm run demos                 # refresh Example/SwiftUIIntelligenceDemo/demos.js
 ./scripts/run-simulator.sh --demo zones --appearance light
 ```
 
-App 是一个紧凑、深色优先的 ChatGPT 风格聊天外壳：平静的画布铺一层柔和环境色光，顶部为不透明遮罩与玻璃圆形按钮，下面是玻璃提问气泡、原生绘制的已编译回复、位于底部渐隐层上的悬浮玻璃输入栏，以及沿用同一背景的玻璃目录面板，用于切换 `tests/demos/` 中十一条已编译回复或流式预览。Liquid Glass 也贯穿回复渲染层：卡片、徽章与来源标签、控件、折叠行、输入框和图片占位都使用原生玻璃表面，并在「降低透明度」时回退。默认演示 `upgrade` 是一段中文 iPad 升级成本回答，包含 Markdown 表格、来源标签、带淡色的 Liquid Glass 卡片、横向条形行、大号统计值和可切换开关。点击控件会更新绑定到它的图表、绘图、表格或文字；调用 `send(...)` 的按钮只会填充输入栏草稿，不会自动发送。顶栏可切换深色与浅色外观。示例中的宿主 Markdown 渲染器支持标题、段落、列表、引用、代码块、表格与行内样式；真实 App 应通过 `InterfaceView` 的 `words` 闭包传入自己的 Markdown 视图（例如 swift-markdown-ui）。
+App 是一个紧凑、深色优先的 ChatGPT 风格聊天外壳：平静的画布铺一层柔和环境色光，顶部为不透明遮罩与玻璃圆形按钮，下面是玻璃提问气泡、原生绘制的已编译回复、位于底部渐隐层上的悬浮玻璃输入栏，以及沿用同一背景的玻璃目录面板，用于切换 `tests/demos/` 中十八条已编译回复或流式预览。Liquid Glass 也贯穿回复渲染层：卡片、徽章与来源标签、控件、折叠行、输入框和图片占位都使用原生玻璃表面，并在「降低透明度」时回退。默认演示 `upgrade` 是一段中文 iPad 升级成本回答，包含 Markdown 表格、来源标签、带淡色的 Liquid Glass 卡片、横向条形行、大号统计值和可切换开关。点击控件会更新绑定到它的图表、绘图、表格或文字；调用 `send(...)` 的按钮只会填充输入栏草稿，不会自动发送。顶栏可切换深色与浅色外观。示例中的宿主 Markdown 渲染器支持标题、段落、列表、引用、代码块、表格与行内样式；真实 App 应通过 `InterfaceView` 的 `words` 闭包传入自己的 Markdown 视图（例如 swift-markdown-ui）。
 
 启动参数：`--demo <id>`（`upgrade`、`mortgage`、`laptops`、`kyoto`、`scores`、`solar`、`flashcards`、`latency`、`bagels`、`clap`、`diff`、`launch`、`runs`、`stars`、`sunset`、`watch`、`weather`、`zones`）、`--stream`、`--appearance light|dark`、`--catalogue` 和 `--scroll-bottom`。
 
@@ -191,8 +191,8 @@ npm run eval
 
 脚本检查 `runtime.json`、`guide.txt` 和 `demos.json` 是否为最新，并运行：
 
-- 87 个 Node 测试，覆盖编译器（含 TypeScript 语法擦除、Recharts/React 外壳与 `<timeline>`/`<steps>`/`<statcard>` 别名、长脚本流式前瞻与 `createStreamCompiler`）、运行时、图表参考线/直方图、富单元格表格、SVG `clipPath`/`use`/阴影、已保存状态、沙箱、QuickJS 服务端引擎与 28 条泛化语料；
-- 27 个 Swift Testing 测试（6 个套件），覆盖 `InterfaceDocument`、`InterfaceSession`（含 `contextSummary`）、`InterfaceNode` 扩展、行、音调和 `InterfaceGuide`；
+- 95 个 Node 测试，覆盖编译器（含 TypeScript 语法擦除、Recharts/React 外壳与 `<timeline>`/`<steps>`/`<statcard>` 别名、长脚本流式前瞻与 `createStreamCompiler`）、运行时、图表参考线/直方图、富单元格表格、SVG `clipPath`/`use`/阴影、已保存状态、沙箱、QuickJS 服务端引擎与 28 条泛化语料；
+- 31 个 Swift Testing 测试（6 个套件），覆盖 `InterfaceDocument`、`InterfaceSession`（含 `contextSummary` 与看门狗恢复）、`InterfaceNode` 扩展、行、音调和 `InterfaceGuide`；
 - 109 条编译回复、828 个回放的用户事件和 44 个不会终止的程序，在 JavaScriptCore 中逐部件、逐行与 Node/QuickJS 录制结果比较。
 
 `npm run eval` 运行离线泛化评测器（`scripts/eval.ts`），也支持 `--input /path/to/responses.jsonl` 对任意外部模型输出打分（仓库内不包含网络请求或密钥代码）。

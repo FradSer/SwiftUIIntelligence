@@ -678,9 +678,11 @@ export class Reader {
 
   private cell(text: string): string | { content: Content[]; source: string } {
     const { names, isMarked } = this;
-    const { body, awaited } = new Reader(text, { names, isMarked, isCell: true });
+    const { body, awaited, patches } = new Reader(text, { names, isMarked, isCell: true });
     if (awaited !== undefined) this.awaited ??= this.from;
-    return body.every((part) => typeof part === "string") ? body.join("") : { content: body, source: text };
+    return body.every((part) => typeof part === "string")
+      ? body.join("")
+      : { content: body, source: patchedSource(text, patches) };
   }
 
   // The end of an arriving reply
@@ -785,6 +787,20 @@ function completed(text: string, earlier: string): string {
 
 /** Whether a bracket picks from a list, as in `list[0]`, instead of starting a link. */
 const isPlace = (text: string, at: number) => /\w/.test(text[at - 1] ?? "");
+
+/** Apply offset-preserving TypeScript-erased slices to `source` before writing code. */
+export function patchedSource(
+  source: string,
+  patches: readonly { start: number; end: number; text: string }[],
+) {
+  if (!patches.length) return source;
+  const chars = source.split("");
+  for (const { start, end, text } of patches) {
+    for (let index = 0; index < text.length && start + index < end && start + index < chars.length; index++)
+      chars[start + index] = text[index] ?? " ";
+  }
+  return chars.join("");
+}
 
 function hasEnd(name: string, rest: string) {
   const end = rest.search(new RegExp(`</${name.replaceAll(".", "\\.")}\\s*>`, "i"));

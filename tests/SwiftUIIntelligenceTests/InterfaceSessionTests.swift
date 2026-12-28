@@ -98,4 +98,12 @@ import Testing
     let session = InterfaceSession(.init(program: nil), patience: 2_000)
     #expect(session.phase == .failed)
   }
+
+  @Test @MainActor func readingsReturnNilWhenEngineHangsAndWatchdogRestarts() async {
+    let session = InterfaceSession(.init(program: "($)=>{while(true){}}"), patience: 0)
+    let result = await session.readings()
+    #expect(result == nil)
+    #expect(session.phase == .failed)
+    #expect(await session.contextSummary() == nil)
+  }
 }

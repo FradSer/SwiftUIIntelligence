@@ -151,6 +151,7 @@ extension InterfaceNode {
         public let rows: [[String]]
         public let sides: [Side]
         public let marks: [[CellMark?]]?
+        public let sortValues: [[Double?]]?
         public let sortable, searchable: Bool?
         public let selected: Int?
         public let canSelect: Bool?
@@ -442,7 +443,15 @@ extension InterfaceNode.Chart: Checked {
         range.count == 2 && range[0] < range[1] && (selected.map(labels.indices.contains) ?? true)
             && (at?.count ?? labels.count) == labels.count
             && series.allSatisfy { $0.values.count == labels.count && $0.texts.count == labels.count }
-            && (guides ?? []).allSatisfy { $0.value.isFinite && ($0.to?.isFinite ?? true) }
+            && (guides ?? []).allSatisfy { guide in
+                guard guide.value.isFinite, guide.to?.isFinite ?? true else { return false }
+                guard guide.axis == .x, at == nil else { return true }
+                guard let start = Int(exactly: guide.value.rounded()), labels.indices.contains(start) else { return false }
+                if let end = guide.to {
+                    guard let endIdx = Int(exactly: end.rounded()), labels.indices.contains(endIdx) else { return false }
+                }
+                return true
+            }
     }
 }
 
@@ -450,6 +459,9 @@ extension InterfaceNode.Table: Checked {
     var isSound: Bool {
         !head.isEmpty && sides.count == head.count && rows.allSatisfy { $0.count == head.count }
             && (marks.map { $0.count == rows.count && $0.allSatisfy { $0.count == head.count } } ?? true)
+            && (sortValues.map {
+                $0.count == rows.count && $0.allSatisfy { $0.count == head.count && $0.allSatisfy { $0?.isFinite ?? true } }
+            } ?? true)
             && (selected.map(rows.indices.contains) ?? true)
     }
 }

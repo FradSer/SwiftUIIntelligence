@@ -354,7 +354,12 @@ export function stripTypeScript(source: string): string {
     const triviaEnd = skipTrivia(source, cursor);
     if (triviaEnd > cursor) {
       if (source.slice(cursor, triviaEnd).includes("\n")) {
-        if (/[;{}]/.test(prevChar) || prevToken === "") atStatementStart = true;
+        if (
+          /[;{}]/.test(prevChar) ||
+          prevChar === "" ||
+          (classBraceDepths.at(-1) === braceDepth && parenDepth === 0 && bracketDepth === 0)
+        )
+          atStatementStart = true;
       }
       cursor = triviaEnd;
       continue;
@@ -367,10 +372,31 @@ export function stripTypeScript(source: string): string {
       atStatementStart = false;
       continue;
     }
-    // Heuristic regex literal skip when `/` starts an expression.
+    // Treat numeric literals as value tokens so following `/` is always division, never a regex start.
+    if (/[0-9]/.test(ch)) {
+      let end = cursor + 1;
+      while (end < source.length) {
+        const c = source[end] ?? "";
+        if ((c === "e" || c === "E") && (source[end + 1] === "+" || source[end + 1] === "-")) {
+          end += 2;
+          continue;
+        }
+        if (/[0-9a-fA-FxXoObBn._]/.test(c)) {
+          end++;
+          continue;
+        }
+        break;
+      }
+      cursor = end;
+      prevToken = "number";
+      prevChar = source[end - 1] ?? "0";
+      atStatementStart = false;
+      continue;
+    }
+    // Heuristic regex literal skip when `/` starts an expression (never after `)`, `]`, `}`, `<`, or numbers).
     if (
       ch === "/" &&
-      (prevToken === "" ||
+      (prevChar === "" ||
         valueKeywords.has(prevToken) ||
         /[=([,{;:!?&|+\-*%^~]/.test(prevChar))
     ) {
@@ -490,33 +516,74 @@ export function stripTypeScript(source: string): string {
         pendingClassBody = true;
       }
 
-      // Class field visibility/readonly modifiers and field type annotations.
-      if (
-        classBraceDepths.length > 0 &&
-        classBraceDepths.at(-1) === braceDepth &&
-        atStatementStart &&
-        typeModifiers.has(word)
-      ) {
-        const next = skipTrivia(source, wordEnd);
-        const field = readIdent(source, next);
-        if (field) {
-          spans.push([cursor, next]);
-          let fieldAfter = skipTrivia(source, field.end);
-          if ((source[fieldAfter] === "?" || source[fieldAfter] === "!") && source[fieldAfter + 1] !== "." && source[fieldAfter + 1] !== "=") {
-            spans.push([fieldAfter, fieldAfter + 1]);
+      // Class field visibility/readonly modifiers and bare field type annotations.
+      if (classBraceDepths.length > 0 && classBraceDepths.at(-1) === braceDepth && atStatementStart) {
+        if (typeModifiers.has(word)) {
+          const next = skipTrivia(source, wordEnd);
+          const field = readIdent(source, next);
+          if (field) {
+            spans.push([cursor, next]);
+            let fieldAfter = skipTrivia(source, field.end);
+            if (
+              (source[fieldAfter] === "?" || source[fieldAfter] === "!") &&
+              source[fieldAfter + 1] !== "." &&
+              source[fieldAfter + 1] !== "="
+            ) {
+              spans.push([fieldAfter, fieldAfter + 1]);
+              fieldAfter = skipTrivia(source, fieldAfter + 1);
+            }
+            if (source[fieldAfter] === ":") {
+              const typeEnd = skipType(source, fieldAfter + 1, new Set(["=", ";", "}"]), false);
+              spans.push([fieldAfter, typeEnd]);
+              cursor = typeEnd;
+            } else {
+              cursor = next;
+            }
+            atStatementStart = false;
+            prevToken = word;
+            prevChar = " ";
+            continue;
+          }
+        } else if (word === "static") {
+          prevToken = word;
+          prevChar = "c";
+          cursor = wordEnd;
+          continue;
+        } else if (word !== "get" && word !== "set" && word !== "async" && word !== "constructor") {
+          let fieldAfter = skipTrivia(source, wordEnd);
+          let optAt: number | undefined;
+          if (
+            (source[fieldAfter] === "?" || source[fieldAfter] === "!") &&
+            source[fieldAfter + 1] !== "." &&
+            source[fieldAfter + 1] !== "="
+          ) {
+            optAt = fieldAfter;
             fieldAfter = skipTrivia(source, fieldAfter + 1);
           }
           if (source[fieldAfter] === ":") {
+            if (optAt !== undefined) spans.push([optAt, optAt + 1]);
             const typeEnd = skipType(source, fieldAfter + 1, new Set(["=", ";", "}"]), false);
             spans.push([fieldAfter, typeEnd]);
             cursor = typeEnd;
-          } else {
-            cursor = next;
+            atStatementStart = false;
+            prevToken = word;
+            prevChar = " ";
+            continue;
           }
-          atStatementStart = false;
-          prevToken = word;
-          prevChar = " ";
-          continue;
+          if (
+            optAt !== undefined &&
+            (source[fieldAfter] === "=" ||
+              source[fieldAfter] === ";" ||
+              source[fieldAfter] === "}" ||
+              source[fieldAfter] === "\n")
+          ) {
+            spans.push([optAt, optAt + 1]);
+            cursor = fieldAfter;
+            atStatementStart = false;
+            prevToken = word;
+            prevChar = " ";
+            continue;
+          }
         }
       }
 

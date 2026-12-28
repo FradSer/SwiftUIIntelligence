@@ -8,8 +8,8 @@ export interface EvalCase {
   language: "en" | "zh";
   prompt: string;
   reply: string;
-  /** Expected QuickJS `isInterface` result. */
-  expectInterface: boolean;
+  /** Optional expected QuickJS `isInterface` result. */
+  expectInterface?: boolean;
   /** Optional substrings expected in compiled/rendered plain text. */
   expectText?: string[];
   /** Optional substrings forbidden in rendered plain text (e.g. raw JSX/script/URLs). */

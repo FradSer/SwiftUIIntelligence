@@ -10,7 +10,7 @@ The previous JSON-document SDK and its model provider stack were removed on purp
 
 - Branch: `refactor/markdown-jsx-javascript`.
 - Baseline commit: `353bf13` (`feat: stream previews, repair rounds, image allowlist, host-declared metadata`).
-- All refactor work is currently uncommitted in the working tree; nothing has been pushed.
+- Refactor commit: `52adb18` (`refactor: adopt Markdown + JSX + JS architecture with generalized Liquid Glass UI`), pushed on `origin/refactor/markdown-jsx-javascript` (PR #1).
 - Imported upstream source from PR 168 commit `t3/bafa8eeb`, adapted to module names `SwiftUIIntelligence` and `SwiftUIIntelligenceViews`.
 - `third_party/IntelligentUI-LICENSE` contains the upstream MIT license (Copyright (c) 2026 Intelligent UI contributors).
 - Repository remains private with no license for our own code; Node package metadata uses `UNLICENSED`.

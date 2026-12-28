@@ -23,7 +23,13 @@ struct TableView: View {
             indices.sort { lhs, rhs in
                 let a = table.rows[lhs].indices.contains(column) ? table.rows[lhs][column] : ""
                 let b = table.rows[rhs].indices.contains(column) ? table.rows[rhs][column] : ""
-                let order = Self.compare(a, b)
+                let leftValue = table.sortValues.flatMap { values in
+                    values.indices.contains(lhs) && values[lhs].indices.contains(column) ? values[lhs][column] : nil
+                }
+                let rightValue = table.sortValues.flatMap { values in
+                    values.indices.contains(rhs) && values[rhs].indices.contains(column) ? values[rhs][column] : nil
+                }
+                let order = Self.compare(a, b, leftValue: leftValue, rightValue: rightValue)
                 return order == .orderedSame ? lhs < rhs : (sortAscending ? order == .orderedAscending : order == .orderedDescending)
             }
         }
@@ -189,12 +195,24 @@ struct TableView: View {
         side == .end ? .trailing : side == .center ? .center : .leading
     }
 
-    private static func compare(_ lhs: String, _ rhs: String) -> ComparisonResult {
+    private static func compare(_ lhs: String, _ rhs: String, leftValue: Double?, rightValue: Double?) -> ComparisonResult {
+        if let a = leftValue, let b = rightValue, a.isFinite, b.isFinite {
+            return a < b ? .orderedAscending : a > b ? .orderedDescending : .orderedSame
+        }
+        // Fallback only for unambiguous numeric strings; never strip a lone comma that may be a decimal separator.
         func numericValue(_ text: String) -> Double? {
             let cleaned = text
-                .replacing(/[,\u{00a0}\u{202f}$€£¥%+\s]/, with: "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .replacing(/^\s*([-\u{2212}+]?)\s*[$€£¥]\s*/) { $0.1 == "\u{2212}" ? "-" : String($0.1) }
+                .replacing(/\s*%$/, with: "")
                 .replacing("\u{2212}", with: "-")
-            return Double(cleaned)
+            if cleaned.wholeMatch(of: /^[+-]?(?:\d+|\d{1,3}(?:[\u{00a0}\u{202f}]\d{3})*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/) != nil {
+                return Double(cleaned.replacing(/[\u{00a0}\u{202f}]/, with: ""))
+            }
+            if cleaned.wholeMatch(of: /^[+-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?$/) != nil {
+                return Double(cleaned.replacing(",", with: ""))
+            }
+            return nil
         }
         if let a = numericValue(lhs), let b = numericValue(rhs), a.isFinite, b.isFinite {
             return a < b ? .orderedAscending : a > b ? .orderedDescending : .orderedSame

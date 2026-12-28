@@ -209,6 +209,7 @@ private struct RootView: View {
 // MARK: - Chrome
 
 private struct ChatHeader: View {
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   let title: String
   @Binding var appearance: ColorScheme
   let onBrowse: () -> Void
@@ -227,8 +228,12 @@ private struct ChatHeader: View {
         symbol: appearance == .dark ? "sun.max" : "moon",
         label: appearance == .dark ? "Use light appearance" : "Use dark appearance"
       ) {
-        withAnimation(.snappy(duration: 0.25)) {
+        if reduceMotion {
           appearance = appearance == .dark ? .light : .dark
+        } else {
+          withAnimation(.snappy(duration: 0.25)) {
+            appearance = appearance == .dark ? .light : .dark
+          }
         }
       }
     }
@@ -352,6 +357,7 @@ private struct PromptBubble: View {
 // MARK: - Chat screens
 
 private struct ChatScrollView<Content: View>: View {
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   let prompt: String
   let scrollKey: Int?
   @ViewBuilder let content: () -> Content
@@ -380,8 +386,12 @@ private struct ChatScrollView<Content: View>: View {
   private func scroll(using proxy: ScrollViewProxy) {
     guard scrollKey != nil else { return }
     DispatchQueue.main.async {
-      withAnimation(.easeOut(duration: 0.2)) {
+      if reduceMotion {
         proxy.scrollTo("chat-bottom", anchor: .bottom)
+      } else {
+        withAnimation(.easeOut(duration: 0.2)) {
+          proxy.scrollTo("chat-bottom", anchor: .bottom)
+        }
       }
     }
   }
@@ -454,6 +464,7 @@ private struct StreamChatScreen: View {
 }
 
 private struct StreamingStatus: View {
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   let frame: Int
   let total: Int
 
@@ -477,7 +488,7 @@ private struct StreamingStatus: View {
         }
       }
       .frame(height: 2)
-      .animation(.easeOut(duration: 0.2), value: frame)
+      .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: frame)
     }
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(Text("Streaming preview"))
@@ -821,6 +832,30 @@ private enum NativeMath {
     var index = text.startIndex
     while index < text.endIndex {
       let ch = text[index]
+      if ch == "`" {
+        var runEnd = index
+        while runEnd < text.endIndex, text[runEnd] == "`" { runEnd = text.index(after: runEnd) }
+        let fence = text[index..<runEnd]
+        var search = runEnd
+        var closed: String.Index?
+        while search < text.endIndex {
+          if text[search] == "`" {
+            var candEnd = search
+            while candEnd < text.endIndex, text[candEnd] == "`" { candEnd = text.index(after: candEnd) }
+            if text[search..<candEnd] == fence {
+              closed = candEnd
+              break
+            }
+            search = candEnd
+            continue
+          }
+          search = text.index(after: search)
+        }
+        let end = closed ?? runEnd
+        output.append(contentsOf: text[index..<end])
+        index = end
+        continue
+      }
       if ch == "\\", text.index(after: index) < text.endIndex {
         let next = text.index(after: index)
         output.append(ch)
@@ -842,6 +877,7 @@ private enum NativeMath {
       var close = start
       var foundEnd: String.Index?
       while close < text.endIndex, text[close] != "\n" {
+        if text[close] == "`" { break }
         if text[close] == "\\", text.index(after: close) < text.endIndex {
           close = text.index(close, offsetBy: 2)
           continue
@@ -853,13 +889,15 @@ private enum NativeMath {
         close = text.index(after: close)
       }
       if let foundEnd {
+        let afterClose = text.index(after: foundEnd)
+        let followedByDigit = afterClose < text.endIndex && text[afterClose].isNumber
         let inner = String(text[start..<foundEnd])
         let isCurrency =
-          inner.isEmpty || inner.first == " " || inner.last == " "
+          followedByDigit || inner.isEmpty || inner.first == " " || inner.last == " "
           || inner.allSatisfy { $0.isNumber || $0 == "," || $0 == "." }
         if !isCurrency {
           output.append(format(inner))
-          index = text.index(after: foundEnd)
+          index = afterClose
           continue
         }
       }

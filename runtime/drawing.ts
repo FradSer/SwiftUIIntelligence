@@ -437,6 +437,7 @@ export function drawing(svg: Element, open: (element: Element, path: string) => 
     clip?: Clip,
     shadow?: Shadow,
     useDepth = 0,
+    activeUses: ReadonlySet<string> = new Set(),
   ) => {
     for (const { value: element, path: id } of flatten(content, path, open)) {
       if (!(element instanceof Element) || typeof element.type !== "string") continue;
@@ -469,18 +470,33 @@ export function drawing(svg: Element, open: (element: Element, path: string) => 
       if (tag === "use") {
         if (useDepth >= 8) continue;
         const ref = plainText(own.href ?? own.xlinkhref).replace(/^#/, "");
-        const target = ref ? defs.get(ref) : undefined;
+        if (!ref || activeUses.has(ref)) continue;
+        const target = defs.get(ref);
         if (!target) continue;
+        const nextUses = new Set(activeUses);
+        nextUses.add(ref);
         const shifted = times(placed, [1, 0, 0, 1, numeric(own.x ?? 0) || 0, numeric(own.y ?? 0) || 0]);
         const handed = Object.fromEntries(
           Object.entries(at).filter(([name]) => inherited.has(name) && own[name] !== undefined),
         );
         const targetTag = plainName(String(target.type));
         if (targetTag === "symbol") {
-          visit(target.children, id, { ...from, ...handed }, shifted, seen, act, moving, activeClip, activeShadow, useDepth + 1);
+          visit(
+            target.children,
+            id,
+            { ...from, ...handed },
+            shifted,
+            seen,
+            act,
+            moving,
+            activeClip,
+            activeShadow,
+            useDepth + 1,
+            nextUses,
+          );
         } else {
           const clone = new Element(target.type, { ...target.props, ...handed }, target.children);
-          visit([clone], id, from, shifted, seen, act, moving, activeClip, activeShadow, useDepth + 1);
+          visit([clone], id, from, shifted, seen, act, moving, activeClip, activeShadow, useDepth + 1, nextUses);
         }
         continue;
       }
@@ -490,7 +506,19 @@ export function drawing(svg: Element, open: (element: Element, path: string) => 
           tag === "svg"
             ? times(placed, [1, 0, 0, 1, numeric(own.x ?? 0) || 0, numeric(own.y ?? 0) || 0])
             : placed;
-        visit(element.children, id, handed, shifted, seen, act, moving, activeClip, activeShadow, useDepth);
+        visit(
+          element.children,
+          id,
+          handed,
+          shifted,
+          seen,
+          act,
+          moving,
+          activeClip,
+          activeShadow,
+          useDepth,
+          activeUses,
+        );
         continue;
       }
       if (tag === "text") {
@@ -515,7 +543,19 @@ export function drawing(svg: Element, open: (element: Element, path: string) => 
               { ...at, ...place, dy: undefined, transform: undefined, y },
               (span as Element).children,
             );
-            visit([part], `${id}.${index}`, from, placed, seen, act, moving, activeClip, activeShadow, useDepth);
+            visit(
+              [part],
+              `${id}.${index}`,
+              from,
+              placed,
+              seen,
+              act,
+              moving,
+              activeClip,
+              activeShadow,
+              useDepth,
+              activeUses,
+            );
           }
           continue;
         }

@@ -268,8 +268,13 @@ export function chart(props: Props, open: Parameters<typeof flatten>[2]): Chart 
       : !position && fields.length <= 1 && data.every(isRecord)
         ? (() => {
             const sampleRows = data as Row[];
-            const targetKey = fields[0]?.key ?? keysOf(sampleRows).find((key) => isMeasured(sampleRows, key));
-            return targetKey && !keysOf(sampleRows).some((key) => key !== targetKey && !isMeasured(sampleRows, key))
+            const rowKeys = keysOf(sampleRows);
+            const explicitField = fields[0] ? matching(fields[0], rowKeys) : undefined;
+            const targetKey =
+              explicitField?.key ??
+              (!fields.length ? rowKeys.find((key) => isMeasured(sampleRows, key)) : undefined);
+            if (!targetKey || !isMeasured(sampleRows, targetKey)) return undefined;
+            return explicitField || !rowKeys.some((key) => key !== targetKey && !isMeasured(sampleRows, key))
               ? sampleRows.map((row) => numeric(row[targetKey]))
               : undefined;
           })()
@@ -421,7 +426,10 @@ export function chart(props: Props, open: Parameters<typeof flatten>[2]): Chart 
     const rawIndex = positions.findIndex((value) => plainText(value) === text);
     if (rawIndex >= 0) return isContinuous ? (positions[rawIndex] as number) : rawIndex;
     const parsed = numeric(raw);
-    return Number.isFinite(parsed) ? parsed : undefined;
+    if (!Number.isFinite(parsed)) return undefined;
+    if (isContinuous) return parsed;
+    const rounded = Math.round(parsed);
+    return rounded >= 0 && rounded < positions.length ? parsed : undefined;
   };
   const guides: ChartGuide[] = [...rawGuides, ...propGuides].flatMap((entry): ChartGuide[] => {
     const start = entry.axis === "x" ? resolveX(entry.value) : numeric(entry.value);
@@ -491,6 +499,7 @@ export interface Table {
   /** The side that each column keeps to. */
   sides: ("start" | "center" | "end")[];
   marks?: (CellMark | null)[][];
+  sortValues?: (number | null)[][];
   sortable?: boolean;
   searchable?: boolean;
   selected?: number;
@@ -647,6 +656,9 @@ export function table(props: Props, open: Parameters<typeof flatten>[2]): Table 
       format: fields[index]?.format,
     }));
     const raw = rowCells(rows, columns);
+    const sourceValues = props.flag("sortable", "sort")
+      ? rows.map((row) => columns.map(({ key }) => row[key]))
+      : undefined;
     const marks = raw.map((row) => row.map(markOf));
     return laidOut(
       columns.map(({ label }) => label),
@@ -659,6 +671,7 @@ export function table(props: Props, open: Parameters<typeof flatten>[2]): Table 
       props,
       fieldSides(wanted),
       marks,
+      sourceValues,
     );
   }
   const found = fields.map((field) => matching(field, keys));
@@ -670,6 +683,9 @@ export function table(props: Props, open: Parameters<typeof flatten>[2]): Table 
         : keys.map((key) => ({ key, label: key }))
       : fields.map((field, index) => found[index] ?? field);
   const raw = rowCells(rows, columns);
+  const sourceValues = props.flag("sortable", "sort")
+    ? rows.map((row) => columns.map(({ key }) => row[key]))
+    : undefined;
   const marks = raw.map((row) => row.map(markOf));
   return laidOut(
     columns.map(({ label }) => label),
@@ -682,6 +698,7 @@ export function table(props: Props, open: Parameters<typeof flatten>[2]): Table 
     props,
     fieldSides(wanted),
     marks,
+    sourceValues,
   );
 }
 
@@ -693,12 +710,32 @@ const rowCells = (rows: Row[], columns: Pick<Field, "key" | "format">[]) => {
   return rows.map((row) => columns.map(({ key, format }) => (format ? format(row[key], row) : row[key])));
 };
 
+const sortValueOf = (
+  raw: unknown,
+  mark: CellMark | null | undefined,
+  source?: unknown,
+): number | null => {
+  if (mark?.kind === "progress") return Number.isFinite(mark.share) ? mark.share : null;
+  if (typeof raw === "number") return Number.isFinite(raw) ? raw : null;
+  if (typeof source === "number") return Number.isFinite(source) ? source : null;
+  if (typeof raw === "string") {
+    const stripped = raw
+      .trim()
+      .replace(/^([-\u2212+]?)\s*[$€£¥]\s*/, "$1")
+      .replace(/\s*%$/, "");
+    const parsed = numeric(stripped);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+};
+
 function laidOut(
   head: string[],
   rows: unknown[][],
   props: Props,
   sides: (string | undefined)[],
   marks?: (CellMark | null)[][],
+  sourceValues?: unknown[][],
 ): Table {
   if (rows.length * head.length > mostCells) charge(Number.POSITIVE_INFINITY);
   const aligned = props.get("align", "alignments");
@@ -707,6 +744,14 @@ function laidOut(
   const hasMarks = marks?.some((row) => row.some((mark) => mark !== null)) ?? false;
   const sortable = props.flag("sortable", "sort");
   const searchable = props.flag("searchable", "filterable", "search");
+  const sortValues = sortable
+    ? rows.map((row, rowIndex) =>
+        head.map((_, colIndex) =>
+          sortValueOf(row[colIndex], marks?.[rowIndex]?.[colIndex], sourceValues?.[rowIndex]?.[colIndex]),
+        ),
+      )
+    : undefined;
+  const hasSortValues = sortValues?.some((row) => row.some((value) => value !== null)) ?? false;
   return {
     head,
     rows: rows.map((_, row) => columns.map((column) => column[row] ?? "")),
@@ -720,6 +765,7 @@ function laidOut(
       return side ?? (values.length && values.every((value) => typeof value === "number") ? "end" : "start");
     }),
     ...(hasMarks && marks && { marks }),
+    ...(hasSortValues && sortValues && { sortValues }),
     ...(sortable && { sortable }),
     ...(searchable && { searchable }),
     ...(typeof chosen === "number" && rows[chosen] && { selected: chosen }),

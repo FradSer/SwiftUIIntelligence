@@ -35,28 +35,28 @@ export function createStreamCompiler(page: Page, options: StreamOptions = {}) {
   return {
     async push(received: string, isComplete = false): Promise<StreamUpdate | undefined> {
       const compiled = compile(received, !isComplete, code);
-      const program =
-        compiled.program && compiled.program.length <= maxProgramLength ? compiled.program : undefined;
+      const rawProgram = compiled.program;
+      const withinCap = Boolean(rawProgram && rawProgram.length <= maxProgramLength);
       let drawn = lastDrawn;
-      if (program && program !== lastProgram) {
-        lastProgram = program;
-        drawn = await page.draw(program);
+      if (rawProgram && rawProgram !== lastProgram) {
+        lastProgram = rawProgram;
+        drawn = await page.draw(rawProgram);
         lastDrawn = drawn;
-      } else if (!program) {
+      } else if (!rawProgram) {
         lastProgram = "";
         drawn = undefined;
         lastDrawn = undefined;
       }
-      const isInterface = Boolean(program && drawn?.isInterface);
+      const isInterface = Boolean(withinCap && drawn?.isInterface);
       const text = drawn?.text ?? compiled.text;
       const queries = drawn?.queries ?? [];
       const failures = drawn?.failures ?? [];
-      const key = JSON.stringify([text, isInterface ? program : "", queries, isComplete]);
+      const key = JSON.stringify([text, isInterface ? rawProgram : "", queries, isComplete]);
       if (key === lastKey) return undefined;
       lastKey = key;
       return {
         text,
-        ...(isInterface && program ? { document: { version: programVersion, program } } : {}),
+        ...(isInterface && rawProgram ? { document: { version: programVersion, program: rawProgram } } : {}),
         queries,
         isInterface,
         isComplete,

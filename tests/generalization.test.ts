@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { Code, compile, createStreamCompiler, engine } from "../compiler/index.ts";
 import { engineFile } from "../compiler/engine.ts";
@@ -238,5 +241,186 @@ test("all generalization corpus cases pass compile, QuickJS, wire limit, and res
       for (const forbidden of item.forbidText ?? [])
         assert.ok(!compiled.text.includes(forbidden), `${item.id}: forbidden "${forbidden}" in "${compiled.text}"`);
     }
+  }
+});
+
+test("timers pass timestamps only to requestAnimationFrame callbacks", async () => {
+  const reply = `<script>
+const [timeoutArgs, setTimeoutArgs] = useState(-1);
+const [timeoutDefault, setTimeoutDefault] = useState(0);
+const [intervalArgs, setIntervalArgs] = useState(-1);
+const [frameType, setFrameType] = useState("pending");
+useEffect(() => {
+  const t1 = setTimeout((...args) => setTimeoutArgs(args.length), 0);
+  const t2 = setTimeout((value = 7) => setTimeoutDefault(value), 0);
+  const iv = setInterval((...args) => { setIntervalArgs(args.length); clearInterval(iv); }, 0);
+  const raf = requestAnimationFrame((ts) => setFrameType(typeof ts));
+  return () => { clearTimeout(t1); clearTimeout(t2); clearInterval(iv); cancelAnimationFrame(raf); };
+}, []);
+</script>
+<stat label="TA" value={timeoutArgs} />
+<stat label="TD" value={timeoutDefault} />
+<stat label="IA" value={intervalArgs} />
+<stat label="FT" value={frameType} />`;
+  const { program } = compile(reply);
+  assert.ok(program);
+  const device = new Device().open(program);
+  assert.deepEqual(device.failures, []);
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  device.wake();
+  assert.equal(device.text, "- TA: 0\n- TD: 7\n- IA: 0\n- FT: number");
+});
+
+test("stripTypeScript handles divisions, adjacent JSX closing tags, bare class fields, and Markdown table cells", () => {
+  const reply = `<script>
+const a: number = 10;
+const b: number = 2;
+const c: number = 6;
+const d: number = 3;
+const ratio = a / b + c / d;
+const numRatio = 10 / 2 + 6 / 3;
+const unit = "km/h";
+class Counter {
+  count: number = 5
+  label?: string = "hi"
+}
+const counter = new Counter();
+const x: number = 3.6;
+</script>
+
+<badge>one</badge><badge>two</badge>
+
+| Metric | Value |
+| --- | --- |
+| Ratio | {ratio} |
+| Num | {numRatio} |
+| Unit | {unit} |
+| Count | {counter.count} |
+| Label | {counter.label} |
+| Rounded | {Math.round(x as number)} |`;
+
+  const { program } = compile(reply);
+  assert.ok(program);
+  const device = new Device().open(program);
+  assert.deepEqual(device.failures, []);
+  assert.match(device.text, /one/);
+  assert.match(device.text, /two/);
+  assert.match(device.text, /\| Ratio \| 7 \|/);
+  assert.match(device.text, /\| Num \| 7 \|/);
+  assert.match(device.text, /\| Unit \| km\/h \|/);
+  assert.match(device.text, /\| Count \| 5 \|/);
+  assert.match(device.text, /\| Label \| hi \|/);
+  assert.match(device.text, /\| Rounded \| 4 \|/);
+});
+
+test("stream compiler evaluates plain text even when compiled program exceeds maxProgramLength", async () => {
+  const wasm = await WebAssembly.compile(readFileSync(engineFile));
+  const pages = await engine(wasm);
+  const capped = createStreamCompiler(pages(), { maxProgramLength: 10 });
+  const reply = `<script>const total = 19 + 23;</script>\n\nTotal: **{total}**`;
+  const update = await capped.push(reply, true);
+  assert.ok(update);
+  assert.equal(update.isInterface, false);
+  assert.equal(update.document, undefined);
+  assert.equal(update.text, "Total: **42**");
+  capped.close();
+});
+
+test("SVG <use> stops mutual cycles without duplicating shapes", () => {
+  const reply = `<svg viewBox="0 0 100 100">
+  <defs>
+    <g id="a"><use href="#b" /><circle cx="20" cy="20" r="8" fill="blue" /></g>
+    <g id="b"><use href="#a" /></g>
+  </defs>
+  <use href="#a" />
+</svg>`;
+  const device = new Device().open(compile(reply).program ?? "");
+  assert.deepEqual(device.failures, []);
+  const [, svgNode] = device.find("drawing");
+  assert.equal(svgNode.shapes.length, 1);
+});
+
+test("histogram bins record arrays with string labels when y names a measured field", () => {
+  const reply = `<chart type="histogram" title="Scores" y="score" bins={4} data={[
+    { id: "s1", score: 52 },
+    { id: "s2", score: 61 },
+    { id: "s3", score: 68 },
+    { id: "s4", score: 74 },
+    { id: "s5", score: 85 },
+    { id: "s6", score: 93 },
+  ]} />`;
+  const device = new Device().open(compile(reply).program ?? "");
+  assert.deepEqual(device.failures, []);
+  const [, chartNode] = device.find("chart");
+  assert.equal(chartNode.type, "bar");
+  assert.ok(chartNode.labels.length >= 4);
+  assert.equal(
+    chartNode.series[0]?.values.reduce((sum: number, v: number | null) => sum + (v ?? 0), 0),
+    6,
+  );
+});
+
+test("categorical charts drop out-of-range numeric X guides", () => {
+  const reply = `<chart type="bar" x="m" y="v" data={[{ m: "Q1", v: 10 }, { m: "Q2", v: 20 }]}>
+  <ReferenceLine x={1e20} label="Huge" />
+  <ReferenceLine x={5} label="OutOfBounds" />
+  <ReferenceLine x="Q2" label="Valid" />
+</chart>`;
+  const device = new Device().open(compile(reply).program ?? "");
+  assert.deepEqual(device.failures, []);
+  const [, chartNode] = device.find("chart");
+  assert.equal(chartNode.guides?.length, 1);
+  assert.equal(chartNode.guides?.[0]?.axis, "x");
+  assert.equal(chartNode.guides?.[0]?.value, 1);
+  assert.equal(chartNode.guides?.[0]?.label, "Valid");
+});
+
+test("sortable table preserves numeric sortValues across localized formatted cells", () => {
+  const reply = `<table sortable data={[{ item: "Low", value: 1.5 }, { item: "High", value: 10 }]} columns={[
+    { key: "item", label: "Item" },
+    { key: "value", label: "Value", format: (v) => v.toLocaleString("de-DE") },
+  ]} />`;
+  const device = new Device().open(compile(reply).program ?? "");
+  assert.deepEqual(device.failures, []);
+  const [, tableNode] = device.find("table");
+  assert.equal(tableNode.sortable, true);
+  assert.deepEqual(tableNode.sortValues, [
+    [null, 1.5],
+    [null, 10],
+  ]);
+});
+
+test("eval.ts --input honors optional expectInterface and rejects mismatches", () => {
+  const dir = mkdtempSync(join(tmpdir(), "sui-eval-"));
+  const file = join(dir, "rows.jsonl");
+  try {
+    writeFileSync(
+      file,
+      [
+        JSON.stringify({ id: "unlabeled", reply: `<stat label="X" value={1} />` }),
+        JSON.stringify({ id: "labeled-ok", reply: `<stat label="X" value={1} />`, expectInterface: true }),
+      ].join("\n"),
+    );
+    const okOut = execFileSync(
+      process.execPath,
+      ["--experimental-strip-types", "scripts/eval.ts", "--input", file],
+      { encoding: "utf8" },
+    );
+    const parsed = JSON.parse(okOut) as { total: number; passed: number; failed: number };
+    assert.equal(parsed.total, 2);
+    assert.equal(parsed.passed, 2);
+    assert.equal(parsed.failed, 0);
+
+    writeFileSync(
+      file,
+      JSON.stringify({ id: "mismatch", reply: `<stat label="X" value={1} />`, expectInterface: false }),
+    );
+    assert.throws(() =>
+      execFileSync(process.execPath, ["--experimental-strip-types", "scripts/eval.ts", "--input", file], {
+        encoding: "utf8",
+      }),
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

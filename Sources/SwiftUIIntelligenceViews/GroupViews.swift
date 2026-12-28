@@ -71,7 +71,7 @@ private struct StackView: View {
                 base.modifier(InterfaceGlassSurface(
                     shape: shape,
                     isInteractive: stack.canTap == true,
-                    tint: stack.fill.map { Color.behind($0) }
+                    tint: stack.fill.flatMap { $0 == "surface" ? nil : Color(interface: $0) }
                 ))
             } else {
                 base

@@ -1,7 +1,7 @@
 import { isInline } from "../runtime/elements.ts";
 import { gap } from "../runtime/format.ts";
 import { constantsIn, isEarly } from "./constants.ts";
-import { Reader } from "./reader.ts";
+import { patchedSource, Reader } from "./reader.ts";
 import { Code, exportedFrom, type Syntax, statements } from "./syntax.ts";
 import { type Content, named, type Scope, stateOf, type Tag, Writer } from "./writer.ts";
 
@@ -59,17 +59,6 @@ function single(node: Syntax): Syntax[] {
   return declaration.type === "VariableDeclaration"
     ? declaration.declarations.map((entry) => ({ ...declaration, declarations: [entry] }))
     : [node];
-}
-
-/** Apply offset-preserving TypeScript-erased slices to `source` before writing code. */
-function patchedSource(source: string, patches: readonly { start: number; end: number; text: string }[]) {
-  if (!patches.length) return source;
-  const chars = source.split("");
-  for (const { start, end, text } of patches) {
-    for (let index = 0; index < text.length && start + index < end && start + index < chars.length; index++)
-      chars[start + index] = text[index] ?? " ";
-  }
-  return chars.join("");
 }
 
 /** One function that declares what the scripts declare, does what they do, and returns the content. */

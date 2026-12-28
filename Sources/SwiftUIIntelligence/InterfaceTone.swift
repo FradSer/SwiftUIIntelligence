@@ -13,11 +13,21 @@ public struct InterfaceTone: Decodable, Equatable, Sendable {
 
     /// The tones as one stretch of sound.
     static func samples(_ tones: [InterfaceTone], rate: Double) -> [Float] {
-        let seconds = min(70, tones.map { $0.from + $0.length }.max() ?? 0)
+        guard rate > 0, rate.isFinite else { return [] }
+        let finiteTones = tones.filter {
+            $0.from.isFinite && $0.length.isFinite && $0.pitch.isFinite && $0.volume.isFinite
+                && $0.from < 70 && $0.length > 0
+        }
+        let seconds = min(70, finiteTones.map { max(0, $0.from) + $0.length }.max() ?? 0)
         guard seconds > 0, seconds.isFinite else { return [] }
-        var samples = [Float](repeating: 0, count: Int((seconds + 0.05) * rate))
-        for tone in tones {
-            let first = Int(max(0, tone.from) * rate), count = min(samples.count - first, Int(tone.length * rate))
+        guard let total = Int(exactly: ((seconds + 0.05) * rate).rounded(.down)), total > 0 else { return [] }
+        var samples = [Float](repeating: 0, count: total)
+        for tone in finiteTones {
+            let start = max(0, min(seconds, tone.from))
+            guard let first = Int(exactly: (start * rate).rounded(.down)), first < samples.count else { continue }
+            let length = max(0, min(seconds - start, tone.length))
+            guard let rawCount = Int(exactly: (length * rate).rounded(.down)) else { continue }
+            let count = min(samples.count - first, rawCount)
             guard count > 0 else { continue }
             // Without a soft start and end, every tone clicks.
             let ramp = min(tone.length / 2, 0.008)

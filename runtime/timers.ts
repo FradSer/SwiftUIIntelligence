@@ -7,6 +7,7 @@ interface Timer {
   every?: number;
   run: (...given: unknown[]) => unknown;
   given: unknown[];
+  isFrame?: boolean;
 }
 
 const most = 200;
@@ -19,7 +20,7 @@ let last = 0;
 /** The timers that ran since the program last showed what it does. */
 let ran: number[] = [];
 
-function add(run: unknown, delay: unknown, given: unknown[], isRepeating: boolean) {
+function add(run: unknown, delay: unknown, given: unknown[], isRepeating: boolean, isFrame = false) {
   if (typeof run !== "function") throw new TypeError("A timer needs a function.");
   if (timers.size >= most) charge(Number.POSITIVE_INFINITY);
   const wait = Math.min(2 ** 31, Math.max(isRepeating ? frame : 0, Number(delay) || 0));
@@ -28,6 +29,7 @@ function add(run: unknown, delay: unknown, given: unknown[], isRepeating: boolea
     run: run as Timer["run"],
     given,
     ...(isRepeating && { every: wait }),
+    ...(isFrame && { isFrame }),
   });
   return last;
 }
@@ -39,7 +41,7 @@ export const timing = {
   setInterval: (run: unknown, delay?: unknown, ...given: unknown[]) => add(run, delay, given, true),
   clearTimeout: clear,
   clearInterval: clear,
-  requestAnimationFrame: (run: unknown) => add(run, frame, [], false),
+  requestAnimationFrame: (run: unknown) => add(run, frame, [], false, true),
   cancelAnimationFrame: clear,
   performance: { now: () => now() - start },
 };
@@ -64,7 +66,7 @@ export function runDue(report: (error: unknown) => void) {
     else timer.at = Math.max(timer.at + timer.every, now());
     ran.push(id);
     try {
-      timer.run(...(timer.given.length ? timer.given : [now() - start]));
+      timer.run(...(timer.isFrame ? [now() - start] : timer.given));
     } catch (error) {
       report(error);
     }

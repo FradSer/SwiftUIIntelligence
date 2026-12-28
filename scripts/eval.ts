@@ -40,14 +40,13 @@ function loadCases(): EvalCase[] {
         language: parsed.language ?? "en",
         prompt: parsed.prompt ?? "",
         reply: parsed.reply,
-        expectInterface: parsed.expectInterface ?? false,
+        expectInterface: parsed.expectInterface,
         expectText: parsed.expectText,
         forbidText: parsed.forbidText,
       };
     });
 }
 
-const hasInput = process.argv.includes("--input");
 const cases = loadCases();
 const wasm = await WebAssembly.compile(readFileSync(engineFile));
 const pages = await engine(wasm);
@@ -92,10 +91,8 @@ for (const item of cases) {
   if (streamRegressions > 0) reasons.push(`${streamRegressions} streaming regression(s)`);
 
   const gapCount = (text.match(/—/g) ?? []).length;
-  if (!hasInput || item.expectInterface !== undefined) {
-    if (isInterface !== item.expectInterface) {
-      reasons.push(`isInterface=${isInterface}, expected=${item.expectInterface}`);
-    }
+  if (item.expectInterface !== undefined && isInterface !== item.expectInterface) {
+    reasons.push(`isInterface=${isInterface}, expected=${item.expectInterface}`);
   }
   for (const expected of item.expectText ?? []) {
     if (!text.includes(expected)) reasons.push(`missing "${expected}"`);
@@ -108,7 +105,7 @@ for (const item of cases) {
     id: item.id,
     ok: reasons.length === 0,
     isInterface,
-    expectInterface: hasInput ? undefined : item.expectInterface,
+    expectInterface: item.expectInterface,
     programChars,
     failures,
     gapCount,

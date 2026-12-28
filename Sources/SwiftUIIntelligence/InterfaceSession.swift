@@ -36,6 +36,19 @@ public final class InterfaceSession {
     @ObservationIgnored private var answered = 0
     @ObservationIgnored private var senders: [Int: (String) -> Void] = [:]
     @ObservationIgnored private var watch: Task<Void, Never>?
+    @ObservationIgnored private var readingWaiters: [UUID: ReadingWaiter] = [:]
+
+    @MainActor private final class ReadingWaiter {
+        private var continuation: CheckedContinuation<(text: String, lines: [InterfaceLine])?, Never>?
+        init(_ continuation: CheckedContinuation<(text: String, lines: [InterfaceLine])?, Never>) {
+            self.continuation = continuation
+        }
+        func resume(_ value: (text: String, lines: [InterfaceLine])?) {
+            let pending = continuation
+            continuation = nil
+            pending?.resume(returning: value)
+        }
+    }
 
     /// Most programs are there after a few milliseconds. `patience` waits that long for the first picture, so a list does
     /// not have to move for it.
@@ -85,7 +98,18 @@ public final class InterfaceSession {
 
     /// The interface in words and as lines of a small display, or nil when the program does not work.
     public func readings() async -> (text: String, lines: [InterfaceLine])? {
-        let readings = await engine.readings()
+        guard phase != .failed || answered < asked else { return nil }
+        let currentEngine = engine
+        let id = UUID()
+        let readings = await withCheckedContinuation { continuation in
+            let waiter = ReadingWaiter(continuation)
+            readingWaiters[id] = waiter
+            Task { @MainActor [weak self] in
+                let result = await currentEngine.readings()
+                self?.readingWaiters.removeValue(forKey: id)
+                waiter.resume(self == nil ? nil : result)
+            }
+        }
         // The answers before this one tell whether the program works.
         collect()
         return phase == .failed ? nil : readings
@@ -173,6 +197,9 @@ public final class InterfaceSession {
         (root, parts, senders) = ([], [:], [:])
         due = nil
         if phase != .failed { phase = .failed }
+        let waiters = Array(readingWaiters.values)
+        readingWaiters.removeAll()
+        for waiter in waiters { waiter.resume(nil) }
         didChange?()
     }
 }

@@ -287,21 +287,18 @@ struct ChartView: View {
                         guideLabel(guide.label, color: color)
                     }
             }
-        } else {
-            let startIdx = Int(guide.value.rounded())
-            if chart.labels.indices.contains(startIdx) {
-                if let end = guide.to, chart.labels.indices.contains(Int(end.rounded())) {
-                    RectangleMark(xStart: .value("", String(startIdx)), xEnd: .value("", String(Int(end.rounded()))))
-                        .foregroundStyle(color.opacity(0.14))
-                        .accessibilityHidden(true)
-                } else {
-                    RuleMark(x: .value("", String(startIdx)))
-                        .foregroundStyle(color.opacity(0.85))
-                        .lineStyle(.init(lineWidth: 1.2, dash: [5, 4]))
-                        .annotation(position: .top, spacing: 4, overflowResolution: overflow) {
-                            guideLabel(guide.label, color: color)
-                        }
-                }
+        } else if let startIdx = Int(exactly: guide.value.rounded()), chart.labels.indices.contains(startIdx) {
+            if let end = guide.to, let endIdx = Int(exactly: end.rounded()), chart.labels.indices.contains(endIdx) {
+                RectangleMark(xStart: .value("", String(startIdx)), xEnd: .value("", String(endIdx)))
+                    .foregroundStyle(color.opacity(0.14))
+                    .accessibilityHidden(true)
+            } else {
+                RuleMark(x: .value("", String(startIdx)))
+                    .foregroundStyle(color.opacity(0.85))
+                    .lineStyle(.init(lineWidth: 1.2, dash: [5, 4]))
+                    .annotation(position: .top, spacing: 4, overflowResolution: overflow) {
+                        guideLabel(guide.label, color: color)
+                    }
             }
         }
     }
@@ -322,21 +319,18 @@ struct ChartView: View {
                         guideLabel(guide.label, color: color)
                     }
             }
-        } else {
-            let startIdx = Int(guide.value.rounded())
-            if chart.labels.indices.contains(startIdx) {
-                if let end = guide.to, chart.labels.indices.contains(Int(end.rounded())) {
-                    RectangleMark(yStart: .value("", String(startIdx)), yEnd: .value("", String(Int(end.rounded()))))
-                        .foregroundStyle(color.opacity(0.14))
-                        .accessibilityHidden(true)
-                } else {
-                    RuleMark(y: .value("", String(startIdx)))
-                        .foregroundStyle(color.opacity(0.85))
-                        .lineStyle(.init(lineWidth: 1.2, dash: [5, 4]))
-                        .annotation(position: .trailing, spacing: 4, overflowResolution: overflow) {
-                            guideLabel(guide.label, color: color)
-                        }
-                }
+        } else if let startIdx = Int(exactly: guide.value.rounded()), chart.labels.indices.contains(startIdx) {
+            if let end = guide.to, let endIdx = Int(exactly: end.rounded()), chart.labels.indices.contains(endIdx) {
+                RectangleMark(yStart: .value("", String(startIdx)), yEnd: .value("", String(endIdx)))
+                    .foregroundStyle(color.opacity(0.14))
+                    .accessibilityHidden(true)
+            } else {
+                RuleMark(y: .value("", String(startIdx)))
+                    .foregroundStyle(color.opacity(0.85))
+                    .lineStyle(.init(lineWidth: 1.2, dash: [5, 4]))
+                    .annotation(position: .trailing, spacing: 4, overflowResolution: overflow) {
+                        guideLabel(guide.label, color: color)
+                    }
             }
         }
     }

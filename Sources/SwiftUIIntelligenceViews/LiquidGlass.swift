@@ -17,14 +17,19 @@ struct InterfaceCardSurface: ViewModifier {
     private let shape = ConcentricRectangle(corners: .concentric(minimum: .fixed(20)))
 
     func body(content: Content) -> some View {
-        let color = tint.map { Color.behind($0) }
+        let isSurface = tint == "surface"
+        let color: Color? = tint.flatMap { $0 == "surface" ? nil : Color(interface: $0) }
         Group {
             if reduceTransparency {
                 content
                     .padding(InterfaceMetrics.cardInset)
                     .background {
                         shape.fill(.background).overlay {
-                            if let color { shape.fill(color.opacity(0.06)) }
+                            if isSurface {
+                                shape.fill(Color.quietSurface)
+                            } else if let color {
+                                shape.fill(color.opacity(0.08))
+                            }
                         }
                     }
                     .overlay { shape.stroke(Color.primary.opacity(0.08), lineWidth: 0.5) }
