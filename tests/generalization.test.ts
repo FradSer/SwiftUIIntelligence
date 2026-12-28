@@ -283,6 +283,11 @@ const unit = "km/h";
 class Counter {
   count: number = 5
   label?: string = "hi"
+  public readonly tag: string = "v1"
+  private static total: number = 9
+  public static readonly factor: number = 2
+  clamp = (v: number) => v > 0 ?
+    v : 0
 }
 const counter = new Counter();
 const x: number = 3.6;
@@ -297,6 +302,10 @@ const x: number = 3.6;
 | Unit | {unit} |
 | Count | {counter.count} |
 | Label | {counter.label} |
+| Tag | {counter.tag} |
+| Total | {Counter.total} |
+| Factor | {Counter.factor} |
+| Clamp | {counter.clamp(5)} |
 | Rounded | {Math.round(x as number)} |`;
 
   const { program } = compile(reply);
@@ -310,6 +319,10 @@ const x: number = 3.6;
   assert.match(device.text, /\| Unit \| km\/h \|/);
   assert.match(device.text, /\| Count \| 5 \|/);
   assert.match(device.text, /\| Label \| hi \|/);
+  assert.match(device.text, /\| Tag \| v1 \|/);
+  assert.match(device.text, /\| Total \| 9 \|/);
+  assert.match(device.text, /\| Factor \| 2 \|/);
+  assert.match(device.text, /\| Clamp \| 5 \|/);
   assert.match(device.text, /\| Rounded \| 4 \|/);
 });
 
@@ -364,15 +377,18 @@ test("categorical charts drop out-of-range numeric X guides", () => {
   const reply = `<chart type="bar" x="m" y="v" data={[{ m: "Q1", v: 10 }, { m: "Q2", v: 20 }]}>
   <ReferenceLine x={1e20} label="Huge" />
   <ReferenceLine x={5} label="OutOfBounds" />
+  <ReferenceLine x={-0.5} label="HalfZero" />
   <ReferenceLine x="Q2" label="Valid" />
 </chart>`;
   const device = new Device().open(compile(reply).program ?? "");
   assert.deepEqual(device.failures, []);
   const [, chartNode] = device.find("chart");
-  assert.equal(chartNode.guides?.length, 1);
-  assert.equal(chartNode.guides?.[0]?.axis, "x");
-  assert.equal(chartNode.guides?.[0]?.value, 1);
-  assert.equal(chartNode.guides?.[0]?.label, "Valid");
+  assert.equal(chartNode.guides?.length, 2);
+  assert.equal(chartNode.guides?.[0]?.value, 0);
+  assert.equal(chartNode.guides?.[0]?.label, "HalfZero");
+  assert.equal(chartNode.guides?.[1]?.axis, "x");
+  assert.equal(chartNode.guides?.[1]?.value, 1);
+  assert.equal(chartNode.guides?.[1]?.label, "Valid");
 });
 
 test("sortable table preserves numeric sortValues across localized formatted cells", () => {

@@ -429,7 +429,7 @@ export function chart(props: Props, open: Parameters<typeof flatten>[2]): Chart 
     if (!Number.isFinite(parsed)) return undefined;
     if (isContinuous) return parsed;
     const rounded = Math.round(parsed);
-    return rounded >= 0 && rounded < positions.length ? parsed : undefined;
+    return rounded >= 0 && rounded < positions.length ? rounded || 0 : undefined;
   };
   const guides: ChartGuide[] = [...rawGuides, ...propGuides].flatMap((entry): ChartGuide[] => {
     const start = entry.axis === "x" ? resolveX(entry.value) : numeric(entry.value);

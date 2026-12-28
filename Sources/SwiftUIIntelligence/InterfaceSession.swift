@@ -139,10 +139,11 @@ public final class InterfaceSession {
             // Short turns, because a suspended app comes back with all the time gone at once.
             while turns < 16 {
                 try? await Task.sleep(for: .milliseconds(250))
-                guard let self, answered < asked else { break }
+                guard !Task.isCancelled, let self, answered < asked else { break }
                 turns = answered == last ? turns + 1 : 0
                 last = answered
             }
+            guard !Task.isCancelled else { return }
             self?.watch = nil
             if turns >= 16 { self?.restart() }
         }
@@ -192,6 +193,8 @@ public final class InterfaceSession {
 
     /// The program cannot go on. The text of the reply stands in, until a longer version brings a new program.
     private func restart() {
+        watch?.cancel()
+        watch = nil
         engine = Engine()
         (asked, answered) = (0, 0)
         (root, parts, senders) = ([], [:], [:])

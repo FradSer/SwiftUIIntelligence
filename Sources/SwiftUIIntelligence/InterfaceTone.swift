@@ -16,7 +16,7 @@ public struct InterfaceTone: Decodable, Equatable, Sendable {
         guard rate > 0, rate.isFinite else { return [] }
         let finiteTones = tones.filter {
             $0.from.isFinite && $0.length.isFinite && $0.pitch.isFinite && $0.volume.isFinite
-                && $0.from < 70 && $0.length > 0
+                && $0.from < 70 && $0.length > 0 && $0.pitch >= 0 && $0.pitch <= 20_000
         }
         let seconds = min(70, finiteTones.map { max(0, $0.from) + $0.length }.max() ?? 0)
         guard seconds > 0, seconds.isFinite else { return [] }

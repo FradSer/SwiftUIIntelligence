@@ -354,12 +354,13 @@ export function stripTypeScript(source: string): string {
     const triviaEnd = skipTrivia(source, cursor);
     if (triviaEnd > cursor) {
       if (source.slice(cursor, triviaEnd).includes("\n")) {
-        if (
-          /[;{}]/.test(prevChar) ||
-          prevChar === "" ||
-          (classBraceDepths.at(-1) === braceDepth && parenDepth === 0 && bracketDepth === 0)
-        )
-          atStatementStart = true;
+        const canStartMember =
+          classBraceDepths.at(-1) === braceDepth &&
+          parenDepth === 0 &&
+          bracketDepth === 0 &&
+          !/[=?:+\-*/%&|^,!~<.([]/.test(prevChar) &&
+          !(prevChar === ">" && source[cursor - 2] === "=");
+        if (/[;{}]/.test(prevChar) || prevChar === "" || canStartMember) atStatementStart = true;
       }
       cursor = triviaEnd;
       continue;
@@ -523,7 +524,22 @@ export function stripTypeScript(source: string): string {
           const field = readIdent(source, next);
           if (field) {
             spans.push([cursor, next]);
-            let fieldAfter = skipTrivia(source, field.end);
+            const afterField = skipTrivia(source, field.end);
+            const isStacked =
+              source[afterField] !== ":" &&
+              (typeModifiers.has(field.word) ||
+                field.word === "static" ||
+                field.word === "async" ||
+                field.word === "get" ||
+                field.word === "set");
+            if (isStacked) {
+              cursor = next;
+              prevToken = word;
+              prevChar = " ";
+              // Keep atStatementStart = true so chained modifiers and `: Type` are processed next.
+              continue;
+            }
+            let fieldAfter = afterField;
             if (
               (source[fieldAfter] === "?" || source[fieldAfter] === "!") &&
               source[fieldAfter + 1] !== "." &&

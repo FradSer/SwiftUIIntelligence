@@ -196,9 +196,6 @@ struct TableView: View {
     }
 
     private static func compare(_ lhs: String, _ rhs: String, leftValue: Double?, rightValue: Double?) -> ComparisonResult {
-        if let a = leftValue, let b = rightValue, a.isFinite, b.isFinite {
-            return a < b ? .orderedAscending : a > b ? .orderedDescending : .orderedSame
-        }
         // Fallback only for unambiguous numeric strings; never strip a lone comma that may be a decimal separator.
         func numericValue(_ text: String) -> Double? {
             let cleaned = text
@@ -214,9 +211,17 @@ struct TableView: View {
             }
             return nil
         }
-        if let a = numericValue(lhs), let b = numericValue(rhs), a.isFinite, b.isFinite {
+        let leftNumber = leftValue.flatMap { $0.isFinite ? $0 : nil } ?? numericValue(lhs).flatMap { $0.isFinite ? $0 : nil }
+        let rightNumber = rightValue.flatMap { $0.isFinite ? $0 : nil } ?? numericValue(rhs).flatMap { $0.isFinite ? $0 : nil }
+        switch (leftNumber, rightNumber) {
+        case let (a?, b?):
             return a < b ? .orderedAscending : a > b ? .orderedDescending : .orderedSame
+        case (.some, nil):
+            return .orderedAscending
+        case (nil, .some):
+            return .orderedDescending
+        case (nil, nil):
+            return lhs.localizedStandardCompare(rhs)
         }
-        return lhs.localizedStandardCompare(rhs)
     }
 }

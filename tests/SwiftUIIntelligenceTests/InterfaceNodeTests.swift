@@ -179,8 +179,9 @@ import Testing
 
   @Test func toneSamplesClampExtremeFiniteValues() {
     let extreme = InterfaceTone(pitch: 440, from: 1e30, length: 1e30, volume: 0.5, wave: .sine)
-    let samples = InterfaceTone.samples([extreme], rate: 8_000)
-    #expect(samples.isEmpty)
+    #expect(InterfaceTone.samples([extreme], rate: 8_000).isEmpty)
+    let hugePitch = InterfaceTone(pitch: 1e308, from: 0, length: 2, volume: 0.5, wave: .sine)
+    #expect(InterfaceTone.samples([hugePitch], rate: 8_000).isEmpty)
     let negativeStart = InterfaceTone(pitch: 440, from: -10, length: 0.01, volume: 0.5, wave: .sine)
     #expect(!InterfaceTone.samples([negativeStart], rate: 8_000).isEmpty)
   }
