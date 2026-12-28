@@ -1,0 +1,242 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import { Code, compile, createStreamCompiler, engine } from "../compiler/index.ts";
+import { engineFile } from "../compiler/engine.ts";
+import { Device, run } from "./device.ts";
+import { generalizationCases } from "./generalization.ts";
+
+test("TypeScript annotations in scripts and braces compile without losing JS semantics", () => {
+  const tsReply = `<script>
+import type { Foo } from "foo";
+export type Bar = string | number;
+interface Entry {
+  label: string;
+  amount: number;
+  note?: string;
+}
+declare const ambient: string;
+type Summary = { total: number; maxItem: string };
+const entries = [
+  { label: "Rent", amount: 1200 },
+  { label: "Food", amount: 450, note: "weekly" },
+] as const satisfies readonly Entry[];
+const pickTop = <T extends Entry>(list: readonly T[]): T => [...list].sort((a, b) => b.amount - a.amount)[0]!;
+function formatLabel(item: Entry, prefix?: string): string {
+  return prefix ? \`\${prefix}: \${item.label}\` : item.label;
+}
+const summary: Summary = { total: sum(entries, "amount"), maxItem: formatLabel(pickTop(entries), "Top") };
+</script>
+
+**{summary.maxItem}** — \${num(summary.total as number, 0)}
+
+<stat label="Total" value={summary.total!} unit="$" />`;
+
+  const { program } = compile(tsReply);
+  assert.ok(program);
+  const device = new Device().open(program);
+  assert.deepEqual(device.failures, []);
+  assert.equal(device.text, "**Top: Rent** — $1,650\n\n- Total: $1,650");
+
+  // Ensure plain JS edge cases stay untouched.
+  const jsReply = `<script>
+const flag = true;
+const as = 3;
+const obj = { type: "demo", note: flag ? "a: b" : "c: d" };
+const out = !flag ? 0 : as !== 2 ? obj.note.length : 1;
+const cond = 1 < 2 && 3 > 1;
+</script>
+
+<stat label="Out" value={cond ? out : 0} />`;
+  const jsDevice = new Device().open(compile(jsReply).program ?? "");
+  assert.deepEqual(jsDevice.failures, []);
+  assert.equal(jsDevice.text, "- Out: 4");
+});
+
+test("leading prose waits cleanly for an open script longer than 1,000 characters", () => {
+  const padding = Array.from({ length: 40 }, (_, i) => `{ name: "Item ${i}", value: ${i + 10} }`).join(",\n  ");
+  const full = `Total value is **{total}**.\n\n<script>\nconst rows = [\n  ${padding}\n];\nconst total = sum(rows, "value");\n</script>\n\n<stat label="Total" value={total} />`;
+  const cut = full.indexOf("</script>") - 5;
+  assert.ok(cut > 1_000);
+  const partial = compile(full.slice(0, cut), true, new Code());
+  assert.doesNotMatch(partial.text, /—/);
+  const finished = compile(full, false, new Code());
+  const device = new Device().open(finished.program ?? "");
+  assert.deepEqual(device.failures, []);
+  assert.match(device.text, /^Total value is \*\*1180\*\*/);
+});
+
+test("stream compiler deduplicates frames, drops oversized programs, and gates plain replies", async () => {
+  const wasm = await WebAssembly.compile(readFileSync(engineFile));
+  const pages = await engine(wasm);
+
+  const stream = createStreamCompiler(pages({ locale: "en-US", timeZone: "UTC" }));
+  const first = await stream.push("Hello world", false);
+  assert.ok(first);
+  assert.equal(first.isInterface, false);
+  assert.equal(first.document, undefined);
+  assert.equal(await stream.push("Hello world", false), undefined);
+  const done = await stream.push("Hello world", true);
+  assert.equal(done?.isComplete, true);
+  stream.close();
+
+  const capped = createStreamCompiler(pages(), { maxProgramLength: 10 });
+  const fallback = await capped.push(`<stat label="Price" value={42} unit="$" />`, true);
+  assert.ok(fallback);
+  assert.equal(fallback.isInterface, false);
+  assert.equal(fallback.document, undefined);
+  capped.close();
+});
+
+test("chart supports reference lines, reference areas, and histogram auto-binning", () => {
+  const ref = `<chart title="Spend" x="m" y="v" data={[{ m: "Jan", v: 40 }, { m: "Feb", v: 85 }]}>
+  <ReferenceLine y={100} label="Budget" stroke="red" />
+  <ReferenceArea y1={20} y2={60} label="Comfort" fill="green" />
+</chart>`;
+  const refDevice = new Device().open(compile(ref).program ?? "");
+  assert.deepEqual(refDevice.failures, []);
+  const [, chartNode] = refDevice.find("chart");
+  assert.equal(chartNode.guides?.length, 2);
+  assert.ok(chartNode.range[1] >= 100);
+  assert.match(refDevice.text, /Budget: 100/);
+
+  const hist = `<chart type="histogram" title="Latency" data={[12, 18, 22, 24, 29, 31, 35, 42, 47, 55]} bins={5} />`;
+  const histDevice = new Device().open(compile(hist).program ?? "");
+  assert.deepEqual(histDevice.failures, []);
+  const [, histNode] = histDevice.find("chart");
+  assert.equal(histNode.type, "bar");
+  assert.ok(histNode.labels.length >= 4);
+  assert.equal(
+    histNode.series[0]?.values.reduce((total: number, value: number | null) => total + (value ?? 0), 0),
+    10,
+  );
+});
+
+test("table preserves non-interactive rich marks and sortable/searchable flags", () => {
+  const reply = `<table sortable searchable>
+  <thead><tr><th>Item</th><th>Status</th><th>Done</th></tr></thead>
+  <tbody>
+    <tr><td>Build</td><td><badge color="green">Pass</badge></td><td><progress value={100} unit="%" /></td></tr>
+    <tr><td>Docs</td><td><badge color="orange">WIP</badge></td><td><progress value={40} max={100} /></td></tr>
+  </tbody>
+</table>`;
+  const device = new Device().open(compile(reply).program ?? "");
+  assert.deepEqual(device.failures, []);
+  const [, tableNode] = device.find("table");
+  assert.equal(tableNode.sortable, true);
+  assert.equal(tableNode.searchable, true);
+  assert.deepEqual(tableNode.marks?.[0]?.[1], { kind: "badge", text: "Pass", color: "green" });
+  assert.deepEqual(tableNode.marks?.[0]?.[2], { kind: "progress", value: "100%", share: 1 });
+  assert.equal(tableNode.rows[0]?.[1], "Pass");
+  assert.equal(tableNode.rows[0]?.[2], "100%");
+});
+
+test("SVG supports clipPath, use (cycle-safe), and feDropShadow filters", () => {
+  const reply = `<svg viewBox="0 0 200 100" aria-label="Clipped badge">
+  <defs>
+    <clipPath id="win"><rect x="0" y="0" width="120" height="80" rx="8" /></clipPath>
+    <filter id="sh"><feDropShadow dx="1" dy="2" stdDeviation="3" floodColor="#000000" floodOpacity="0.4" /></filter>
+    <circle id="dot" cx="0" cy="0" r="10" fill="red" />
+    <g id="loop"><use href="#loop" /></g>
+  </defs>
+  <g clipPath="url(#win)">
+    <use href="#dot" x="40" y="40" filter="url(#sh)" />
+    <use href="#loop" />
+  </g>
+</svg>`;
+  const device = new Device().open(compile(reply).program ?? "");
+  assert.deepEqual(device.failures, []);
+  const [, svgNode] = device.find("drawing");
+  assert.equal(svgNode.shapes.length, 1);
+  assert.equal(svgNode.shapes[0]?.clip?.shape, "rect");
+  assert.deepEqual(svgNode.shapes[0]?.clip?.matrix, [1, 0, 0, 1, 0, 0]);
+  assert.equal(svgNode.shapes[0]?.shadow?.blur, 3);
+  assert.deepEqual(svgNode.shapes[0]?.matrix, [1, 0, 0, 1, 40, 40]);
+});
+
+test("messy real-LLM TypeScript and Recharts wrapper patterns compile cleanly", () => {
+  const cases: [string, string, string][] = [
+    [
+      "destructured-param",
+      `<script>\nconst fn = ({ a, b }: { a: number; b?: string }): number => a + (b?.length ?? 0);\n</script>\n<stat label="R" value={fn({ a: 2, b: "hi" })} />`,
+      "- R: 4",
+    ],
+    [
+      "default-param",
+      `<script>\nfunction foo(x: number = 1, y: string = "ab"): string { return y.repeat(x); }\n</script>\n<stat label="R" value={foo(2, "x")} />`,
+      "- R: xx",
+    ],
+    [
+      "type-predicate",
+      `<script>\ninterface Row { v?: number }\nconst rows: Row[] = [{ v: 1 }, {}, { v: 3 }];\nconst ok = rows.filter((r): r is { v: number } => typeof r.v === "number");\n</script>\n<stat label="R" value={sum(ok, "v")} />`,
+      "- R: 4",
+    ],
+    [
+      "const-var-comma",
+      `<script>\nconst a: number = 1, b: number = 2;\n</script>\n<stat label="R" value={a + b} />`,
+      "- R: 3",
+    ],
+    [
+      "class-field-types",
+      `<script>\nclass Box { public value: number = 5; private label: string = "ok"; }\nconst b = new Box();\n</script>\n<stat label="R" value={b.value} />`,
+      "- R: 5",
+    ],
+    [
+      "as-chain-and-nonnull",
+      `<script>\nconst rows = [{ meta: { score: 9 } }];\nconst x: unknown = rows[0]!.meta!.score;\nconst y = x as unknown as number;\n</script>\n<stat label="R" value={y} />`,
+      "- R: 9",
+    ],
+    [
+      "jsx-typed-handler",
+      `<script>\nconst [n, setN] = useState<Array<{ id: string }>>([{ id: "a" }]);\n</script>\n<slider label="N" min={0} max={10} value={n.length} onChange={(v: number) => setN(range(v).map((i: number) => ({ id: String(i) })))} />\n<stat label="R" value={n.length} />`,
+      "- N: 1\n- R: 1",
+    ],
+    [
+      "recharts-wrapper",
+      `<script>\nconst data = [{ m: "Jan", v: 10 }, { m: "Feb", v: 25 }];\n</script>\n<ResponsiveContainer width="100%" height={200}><BarChart data={data}><CartesianGrid /><XAxis dataKey="m" /><YAxis /><Tooltip /><Legend /><Bar dataKey="v" fill="blue" /><ReferenceLine y={20} label="Goal" stroke="green" /></BarChart></ResponsiveContainer>`,
+      "- Jan: v 10\n- Feb: v 25\n- Goal: 20",
+    ],
+    [
+      "timeline-and-steps",
+      `<timeline><item title="Depart" description="08:00" /></timeline>\n<steps><step title="Pack" description="Done" /><step title="Go" description="Ready" /></steps>`,
+      "- **Depart**: 08:00\n\n1. **Pack**: Done\n2. **Go**: Ready",
+    ],
+    [
+      "statcard-and-callout",
+      `<statcard><stat label="MRR" value={1200} unit="$" /></statcard>\n<callout variant="warning" title="Note">Check bounds.</callout>`,
+      "- MRR: $1,200\n\n**Note**\n\nCheck bounds.",
+    ],
+  ];
+  for (const [name, source, expected] of cases) {
+    const { program } = compile(source);
+    assert.ok(program, name);
+    const device = new Device().open(program);
+    assert.deepEqual(device.failures, [], name);
+    assert.equal(device.text, expected, name);
+  }
+});
+
+test("all generalization corpus cases pass compile, QuickJS, wire limit, and restraint checks", async () => {
+  for (const item of generalizationCases) {
+    const compiled = compile(item.reply);
+    if (compiled.program) {
+      assert.ok(compiled.program.length <= 64_000, `${item.id}: program exceeds 64 KB`);
+      const drawn = await run(compiled.program);
+      assert.ok(drawn, `${item.id}: QuickJS draw failed`);
+      assert.deepEqual(drawn.failures, [], `${item.id}: runtime failures`);
+      assert.equal(drawn.isInterface, item.expectInterface, `${item.id}: isInterface mismatch`);
+      for (const expected of item.expectText ?? [])
+        assert.ok(drawn.text.includes(expected), `${item.id}: expected "${expected}" in "${drawn.text}"`);
+      for (const forbidden of item.forbidText ?? [])
+        assert.ok(!drawn.text.includes(forbidden), `${item.id}: forbidden "${forbidden}" in "${drawn.text}"`);
+      for (const query of drawn.queries)
+        assert.doesNotMatch(query, /^https?:\/\//i, `${item.id}: query leaked URL ${query}`);
+    } else {
+      assert.equal(item.expectInterface, false, `${item.id}: expected interface but no program emitted`);
+      for (const expected of item.expectText ?? [])
+        assert.ok(compiled.text.includes(expected), `${item.id}: expected "${expected}" in "${compiled.text}"`);
+      for (const forbidden of item.forbidText ?? [])
+        assert.ok(!compiled.text.includes(forbidden), `${item.id}: forbidden "${forbidden}" in "${compiled.text}"`);
+    }
+  }
+});

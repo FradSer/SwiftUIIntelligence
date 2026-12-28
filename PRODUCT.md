@@ -1,21 +1,63 @@
-# SwiftUIIntelligence chatbot document MVP
+# SwiftUIIntelligence product brief
 
-Users chat with an AI. The AI authors content and emits constrained document JSON. SwiftUIIntelligence validates complete documents and renders business-independent precompiled native SwiftUI Liquid Glass components. Follow-up messages revise documents, and new-topic requests can generate a different document. No OpenUI Lang, generated Swift, keyword business templates, or arbitrary execution.
+SwiftUIIntelligence lets a model answer with ordinary Markdown plus JSX and JavaScript. The host compiles that reply into a portable program and a plain-text version that say the same thing. Apple clients run the program in a closed JavaScriptCore engine and draw it with native SwiftUI; every other reader keeps the Markdown.
 
-Apple Foundation Models is the preferred real provider. Model-driven create/revise intent and guided content authoring precede guided document generation. Existing chatbot responses and a host-owned HTTPS backend can be injected. The default example is chat, not weather. Synthetic interaction fixtures and recorded real Mac outputs are distinctly labelled.
+This replaces the earlier JSON-document SDK. The product is now a Markdown + JSX + JavaScript interface layer, not a structured-document schema or a model provider.
 
-Scope: text, vertical/horizontal/grid layout, sections, lists, tables, callouts, metrics, icon lists, badges, numeric progress, line/area/bar/donut/radar charts and allowlisted host buttons; chat composer, context, loading, errors, invalid responses, retry, document replacement and JSON inspection. Native material implementation remains library-owned. Models may make semantic mistakes; strict JSON checks do not establish factual correctness.
+## Goals
 
-The expanded goal requires three reactive examples through one generic component, state, and interaction protocol: equipment comparison, meal planning, and shared-meal splitting. Unseen categories, ingredients, people counts, and fields must work without scenario-specific pages or keyword routing. The host registers pure calculation capabilities. The AI selects authorized capability IDs, typed bindings, and generic layouts. Registration does not authorize external side effects. The user approves a generic instant parameter type for ISO8601 time points. It binds only to native date state and never requests calendar access or inserts a missing value. The user also approves bounded record collections for variable-length results. Each record has a stable ID and declared primitive fields. The user approves host-declared row-reference constraints in calculation input signatures. A text field can reference actual row IDs of another declared input parameter. Native generation authors target collections first and restricts reference candidates to their authored IDs. The host validates references without name matching, generated links, inserted values, or automatic repairs. Existing signatures and string-valued records remain compatible. Generic lists, tables, and charts select authorized collections and fields. No arbitrary nesting, property paths, or expressions are supported.
+- Make model replies useful on the first read and interactive when changing a value, comparing options or exploring data helps.
+- Keep the reply useful without JavaScript: text, initial values, tables and descriptions carry the same answer for every reader, device, log and preview.
+- Draw with native SwiftUI on iOS 26 and macOS 26. No HTML, CSS layout or web view.
+- Let a reply grow progressively while remaining usable, preserving state and part identity across longer versions.
+- Keep generated programs untrusted. The runtime closes the engine, enforces step/time/memory limits, emits only JSON patches, and falls back to the reply text on failure.
+- Make pictures host-owned. The model writes descriptions; the host finds and loads bytes, so generated content never chooses or contacts an arbitrary site.
+- Keep drafts inspectable. `send(...)` only fills a host draft; the person decides whether to submit it.
 
-Bill splitting uses integer minor units in one currency. Items divide equally between selected participants. Service fees divide in proportion to allocated food amounts. The largest-remainder method assigns residual units, with stable participant IDs breaking ties. A nonzero item without participants blocks the final bill. Deterministic calculations belong to example hosts, not business-specific SDK components.
+## Host and client contract
 
-The user approves staged native generation to fit the available model context. The declaration stage now separates model-authored source data from explicit model-authored bindings. Registered signatures define required record-input slots. The user also approves scalar parameter role slots in native source generation. Each selected parameter contains a complete model-authored state declaration or an explicit reference to an authored ID. IDs, values, types and bounds remain model-authored. The library preserves declarations without value-based deduplication; a later AI call still authors public binding maps. After source validation, the binding call selects only existing compatible IDs. The host does not create binding-map entries, generate IDs, or add missing values. AI first authors state, source records, and calculation bindings. After declaration validation, AI authors generic layout referencing those IDs. The user also approves model-authored container trees with component slots, followed by individual component generation. The library substitutes validated authored components at their exact authored slots and preserves order. It does not add titles, pages, or default data. The user approves an internal native slot mode enum, static or records, because boolean guidance does not constrain component-mode pairs reliably. Text and control slots permit only static. The model explicitly selects the mode. The user also approves an internal model-authored purpose string for each component slot. The library passes it unchanged to that component call. It does not interpret purpose keywords, infer bindings, or add public document fields. Shape-only conversion maps it to the existing internal projected flag; public document JSON stays unchanged. Invalid modes reject rather than convert to a different choice.
+The host or server:
 
-Each component and the final document pass validation. Interaction stays disabled until complete acceptance.
+1. Gives `interfaceGuide` to a model only when the reader can draw interfaces.
+2. Calls `compile(reply)` for every reply, even for clients that draw nothing, because a model can repeat markup from earlier turns.
+3. Draws the program in QuickJS when it needs the starting text, picture-description queries and whether the reply is an interface.
+4. Sends the reply text, plus `{ version: 3, program, images }` only when the client supports that version and the reply is an interface.
+5. Resolves picture queries and proxies picture bytes.
+6. Supplies a Markdown renderer for the host's own typography and link policy.
 
-The library only combines structures and validates the complete document. It does not insert missing values, apply business templates, or execute actions between stages.
+The Swift client:
 
-Progressive rendering must validate each committed presentation boundary. Existing snapshot progress alone does not satisfy this requirement. Deliver independent host integration, three runnable examples, regression tests, actual runtime screenshots, and concise documentation. Distinguish live generation from recorded or synthetic evidence.
+1. Decodes `InterfaceDocument` beside the text and creates one `InterfaceSession` per reply.
+2. Shows `InterfaceView` while the session is running and the reply text when it fails or the document version is unsupported.
+3. Feeds longer versions into the same session with `show(_:isGrowing:)`.
+4. Persists `session.saved` on change and restores it into the next session.
+5. Renders Markdown and link behavior through the host's `words` closure, and loads pictures through the host's `picture` closure.
+6. Keeps generated drafts under user control, never auto-submitting them.
+7. Can ask `readings()` for Markdown text and `InterfaceLine` values for small text-and-bars displays.
 
-No model keys in client/source, private content in test runs, cloud resource creation, changes to Apple Intelligence/system/security settings, or public release. The user authorizes one private remote repository. No remote package URL or version tag is supplied. The complete original weather module is the GIF reference use case. Its six interactions and all visible modules remain preserved. A typed example-owned adapter expresses all reference data through generic SDK nodes; it is deterministic replay, separately labeled from actual model generation.
+## Supported experience
+
+- Markdown paragraphs and inline formatting, with JSX components between paragraphs and shared-scope JavaScript in `<script>` blocks.
+- React-style hooks (`useState`, `useEffect`, `useMemo`, `useRef`, timers), user-defined components and guide helpers for numbers, dates and collections.
+- Native layout, values, tables, charts, controls, pictures by description, maps, SVG-style drawings, bound RealityKit scenes and generated tones.
+- Progressive previews that only grow, local failure handling, versioned saved state, editable drafts and text-and-lines readings.
+- Native Liquid Glass surfaces across cards, chips, controls, disclosures, inputs and picture placeholders, with system controls, Reduce Motion and Reduce Transparency handling.
+
+## Non-goals and boundaries
+
+- No HTML page, CSS engine, web view or arbitrary Swift execution.
+- No imports, network, filesystem, credentials, cookies, storage, `eval`, `alert()` or HTML canvas in generated programs.
+- No model-authored image URLs or automatic draft submission.
+- No built-in model provider, Foundation Models adapter, JSON-document schema, JSON repair, business calculation registry or weather demo in this package.
+- No claim that a drawing, chart or 3D scene looks pixel-identical to a web version.
+- No private test content, model keys in source, cloud resources or changes to system security/privacy settings.
+
+## Evidence and quality
+
+Generated or synthetic fixtures and recorded simulator output must be labelled as such.
+
+Current verification covers Node compiler/runtime tests, Swift Testing unit tests, JavaScriptCore-vs-Node parity checks including hostile and nonterminating programs, example-app simulator rendering and streaming previews. Physical-device audio playback, VoiceOver, RTL layouts and live model generation are not verified.
+
+## Licensing
+
+The compiler, runtime, Swift engine and SwiftUI views are adapted from the MIT-licensed `intelligent-ui` package from `RayNeoHQ/xiaolei-next#168`. The rest of the repository is private and unlicensed. See `THIRD_PARTY_NOTICES.md` and `third_party/IntelligentUI-LICENSE`.

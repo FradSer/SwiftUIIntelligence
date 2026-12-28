@@ -136,3 +136,7 @@ iOSInjectionProject/
 
 # Local verification evidence, about 4 GB. GitHub rejects files larger than 100 MB in a normal push.
 evidence/
+
+# Node dependencies and generated evidence
+node_modules/
+evidence/

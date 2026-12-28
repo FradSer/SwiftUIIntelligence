@@ -1,0 +1,30 @@
+{
+  "name": "swiftui-intelligence",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Markdown, JSX and JavaScript model replies drawn as native, interactive SwiftUI interfaces",
+  "license": "UNLICENSED",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "exports": {
+    ".": "./compiler/index.ts",
+    "./engine": "./compiler/engine.ts"
+  },
+  "scripts": {
+    "bundle": "node scripts/bundle.ts",
+    "demos": "node scripts/compile-demos.ts",
+    "eval": "node --experimental-strip-types scripts/eval.ts",
+    "test": "node --experimental-strip-types --test tests/*.test.ts",
+    "test:swift": "sh tests/swift.sh"
+  },
+  "dependencies": {
+    "acorn": "8.19.0",
+    "acorn-jsx": "5.3.2",
+    "quickjs-wasi": "3.6.2"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}

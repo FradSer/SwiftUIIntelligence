@@ -1,79 +1,41 @@
-# Chatbot-generated native documents
+# SwiftUIIntelligence design
 
-The primary experience is a conversation and its current document. iPhone uses native Chat/Document controls with a shared composer; wide iPad shows transcript and document side by side. Loading and errors remain visible above the content, and the last valid document survives failures. Provider labels distinguish live Apple generation, synthetic tests and recorded Mac output.
+A reply is a message first. The Markdown must read cleanly on its own; JSX and JavaScript add native controls, charts, drawings and other parts only where they make the answer easier to use. Text and interface are two expressions of the same reply, not a document with a fallback.
 
-All surfaces and controls use SwiftUI system-default presentation. Native controls are not restyled. Content cards use regular Liquid Glass with concentric corners and a 20pt minimum fallback. They add no custom shadows or decoration. Standalone interactive documents use Form/Section; other layouts retain semantic content grouping. System navigation, backgrounds and controls own their appearance. System text styles, meaningful data/status colors and adaptive layout remain.
+## Rendering principles
 
-The schema owns content/layout choice, while the precompiled renderer owns readable native component implementation. Document horizontal layouts adapt on narrow screens; metric grids adapt their columns; chart labels/legends and numeric values remain readable; tables scroll horizontally. Containers use explicit accessibility containment so their IDs do not overwrite leaf button IDs. No changes to system accessibility settings.
+- **Native components only.** JSX maps to a bounded native vocabulary in `Sources/SwiftUIIntelligenceViews`. No HTML, CSS layout or web view.
+- **Host owns words and links.** `InterfaceView` renders Markdown through the host's `words` closure. The host chooses its Markdown library, typography, selection behavior and link policy.
+- **Host owns pictures.** The model writes a description; `picture` resolves it to `InterfacePicture` bytes and source title. A missing picture stays a labelled placeholder. The client never fetches a model-written URL.
+- **Host owns drafts.** `send(...)` passes text to the host. The host puts it in an editable draft and never submits automatically.
+- **State belongs to the person.** Controls update immediately, state survives longer versions and is persisted through `session.saved`. A failed program keeps the last usable parts until a later version recovers, or the host shows the reply text.
 
-All examples inherit system/host backgrounds; the earlier blue backdrop and custom decorative theme have been removed. We deliberately do not add generated wallpaper, images, arbitrary chart expressions or new business workflows. Default provider uses the available on-device API; simulator recorded-output mode makes its origin explicit.
+## System presentation
 
-Previous weather visual design and all source were preserved in `evidence/chat-before`. The complete OpenUI GIF module and interaction list is the weather acceptance baseline. The weather-specific reference view is preserved, and a typed adapter covers the same data with generic SDK components. Native Liquid Glass, platform type, screen adaptation and native chart defaults intentionally differ from the web GIF. New results and explicit differences are in `evidence/rich-final`; previous chat results are retained in `evidence/chat-final`.
+- Use SwiftUI system controls, system fonts, Dynamic Type, semantic colors and adaptive layout. Controls (slider, stepper, toggle, picker, menu, date) stay system controls; shared views style values, badges, progress, tables and charts so replies look consistent across apps.
+- Surfaces use native Liquid Glass throughout, gathered in `GlassEffectContainer` at the reply root (and locally inside chart guide annotations). Cards (`InterfaceCardSurface`) use regular glass with concentric corners, a 20pt minimum radius and 16pt inset; an optional tint is subtle and card-owned only. Badges, source chips and chart reference-line pills use quiet glass capsules (`InterfaceGlassChip`); buttons, menus, multi-select pickers and date buttons use system glass button styles; disclosures open from a glass capsule row (`InterfaceDisclosureStyle`); non-swatch framed boxes, chart touch tooltips, map containers/selected-place pills, default 3D scene backdrops, image placeholders and text inputs use `InterfaceGlassSurface`. No legacy `.regularMaterial` or `.ultraThinMaterial` surfaces are used. Plain layout containers add no enclosing surface.
+- Keep glass legible in dark and light appearances and under Reduce Transparency: cards fall back to an opaque system background with a subdued tint and hairline stroke, glass chips fall back to a solid capsule, and `InterfaceGlassSurface` gives disclosures, text inputs, image placeholders and demo chrome an opaque surface with hairline stroke.
+- Respect Reduce Motion: remove insertion, value, disclosure, image and map-camera animations and stop self-running drawing motion. Parts that change faster than an animation skip the animation to avoid lag.
+- Charts, tables, drawings, maps, scenes and galleries occupy the available width, adapt to compact screens, and keep labels and values readable. Tables with flexible columns fill the width with hairline separators and aligned numeric columns; wider tables scroll horizontally.
+- A single-series horizontal bar chart with non-negative values draws as tidy rows (label, capsule track, value); other charts use Swift Charts with rounded bars. Stats use a large bold value that scales down when needed, badges are quiet capsule chips, and progress bars use a capsule track with a gradient fill.
+- Root parts stack with 16pt spacing so prose, tables and cards share one rhythm.
+- Use accessible labels for symbols, charts, drawings, images and tappable shapes; the SVG `aria-label`/drawing label is the accessible fallback.
 
-## Original source cards
+## Progressive replies
 
-The session preserves submitted user text independently of model output. The demo and public composer expose that source separately from generated results.
-An original source card retains exact characters and supports text selection.
-The original text renders in full without a preview line limit or an expansion control.
-Phones show generated content first and open complete original text in a separate sheet.
-Content has horizontal insets inside the scroll view, in addition to the page insets.
-The document column shows generated results first. Phones open complete original text in a sheet. Wide iPads select Chat or Original text in the left column.
-Follow-up messages remain in source order. New chat clears the source cards.
+- Show what is complete and only grow. Open tags count as closed, open Markdown marks receive an end, and completed statements work immediately.
+- Keep part identity stable across versions so focus, entered control values and animations do not reset.
+- A preview that does not compile or exceeds limits never replaces good content with a broken tree.
+- Timers run only while an active view is on screen (`isActive`, scene phase). Only one view of a session should be active.
 
-## Reading hierarchy
+## Failure behavior
 
-Layout containers do not add an enclosing surface. Content groups and leaf content retain reading cards.
-Scroll views own their viewport boundary; preview wrappers do not add a second clip.
-The demo chat header shows the app name, Details, and New chat. The public composer exposes Original, Details, and New chat without creating another navigation root.
-Details holds model provenance, document revision, JSON inspection, and JSON copying.
+- A script statement that cannot be parsed loses only itself.
+- A value that cannot be computed renders as "—", never zero or "no".
+- A failing event handler preserves prior state.
+- Code blocks and formula braces remain literal.
+- If the engine is silent for four seconds, the session falls back to the reply text instead of leaving a frozen interface.
 
-## Card material requirement
+## Example app
 
-All custom cards use the shared regular Liquid Glass surface.
-Reduce Transparency uses the system-background fallback in the same shape.
-The document scroll content reserves 20 points horizontally and 24 points vertically for glass effects.
-No custom shadows or duplicate clipping wrappers are added.
-
-## Reading hierarchy polish
-
-- The compact header uses labelled Details and New chat icons with 44-point targets.
-- The phone panel selector shows a persistent selected background and accessibility value.
-- A section omits its heading only when a direct text child renders the exact same title.
-- Card content remains unchanged. All custom cards retain regular Liquid Glass.
-- Nine applicable UI checks pass across phone and iPad. All 39 package tests pass.
-- Current screenshots and logs are in `evidence/design-polish/`.
-- VoiceOver, RTL, and the full Dynamic Type range are not verified in this round.
-
-## Result-first reading
-
-- The user approves result-first reading. Original text no longer precedes generated results.
-- Phones open Original text in a native sheet. iPads switch the left comparison column between Chat and Original text.
-- Each semantic section shares one Liquid Glass card between related text and visual components.
-- Exact source passages remain selectable and ordered. Reset clears them.
-- Nine applicable UI checks pass across both devices. All 39 package tests pass.
-- Current evidence is in `evidence/result-first/`.
-- Recorded output tests presentation only. New long-text conversion quality remains unverified.
-- Independent review is pending. Scroll-edge effect clipping remains a visual limitation.
-
-## Reference reading scenes
-
-- The supplied reference images guide narrative density and dated-item hierarchy.
-- Generation instructions prefer a complete answer paragraph. Dashboards require an explicit user request.
-- Titles use the system title2 preset instead of largeTitle.
-- Standalone timeline events use compact Liquid Glass rows below date labels. Nested sections retain a single surface.
-- The synthetic `--chat-reference narrative|events` scenes use the existing provider/session path.
-- The scenes have no model inference, image loading, calendar access, or citations.
-- Both scenes pass on phone and iPad in light and dark appearances. All 41 package tests pass.
-- Current screenshots and logs are in `evidence/reference-reading/`.
-- Live model compliance, inline emphasis, and image support remain unverified or out of scope.
-- Independent review is pending.
-
-## Liquid Glass card colors
-
-Optional `cardColor` accepts `neutral`, `blue`, `orange`, `green`, or `purple`.
-Nodes and timeline events use the same palette. Unknown values are rejected.
-Omitted colors preserve the neutral appearance and are omitted from canonical JSON.
-Standalone event colors override timeline colors. A containing section keeps one surface.
-Colors are explicit presentation data, not categories inferred from titles.
-The shared surface uses native glass tint. Reduce Transparency uses an opaque system background with a subdued category fill.
-Primary text remains system-colored. Event icons use the supplied category color.
+The example app is a dark-first ChatGPT-style chat shell, not a model product. A calm canvas with a soft ambient color wash gives the glass light to refract: an opaque header scrim with glass circle buttons and an appearance toggle sits over a glass prompt bubble, the compiled reply in a live session, a floating glass composer over a bottom fade, and a glass catalogue sheet on the same backdrop. Light appearance keeps the same structure with a lighter wash. It ships eleven compiled replies from `tests/demos/`; `upgrade` is the default and pairs host-drawn Markdown prose and a table with a source badge, a card holding horizontal bar rows, a divider, a large stat and a toggle. The Streaming screen replays 17 compiled frames of the sunset reply into one session. A button using `send(...)` fills the composer draft. The host Markdown renderer in the demo handles headings, paragraphs, nested and task lists, quotes, code, tables, lightweight native math/LaTeX display (no WebView) and inline styling; real apps supply their own. Launch arguments: `--demo <id>`, `--stream`, `--appearance light|dark`, `--catalogue`, `--scroll-bottom`.
